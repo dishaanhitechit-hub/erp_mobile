@@ -7,10 +7,12 @@ import '../profile/profile_screen.dart';
 import '../project/project_picker.dart';
 import '../search/search_screen.dart';
 import '../comm/comm_screen.dart';
+import '../issues/issues_screen.dart';
 import '../../services/comm_notifier.dart';
 import '../../services/offline_store.dart';
 import '../../services/dpr_queue.dart';
 import '../../services/offline_sync.dart';
+import '../../services/task_actions.dart';
 
 /// Bottom-nav shell (PhonePe layout: 4 tabs + raised centre action).
 class MainShell extends StatefulWidget {
@@ -38,6 +40,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     Outbox.instance.flush();
     Future.delayed(const Duration(seconds: 8), OfflineSync.instance.autoSync);
+    RunningTask.instance.refresh(); // sticky timer bar if a task clock is running
+    refreshIssueAccess(); // show "Issues & Requests" only to its members
   }
 
   @override
@@ -47,6 +51,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       Outbox.instance.flush();
       DprQueue.instance.flush();
       OfflineSync.instance.autoSync();
+      RunningTask.instance.refresh();
     } else if (state == AppLifecycleState.paused) {
       CommNotifier.instance.sendHeartbeat(); // "online, in background"
     }

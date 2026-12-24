@@ -112,6 +112,15 @@ class OutboxItem {
   final String? tag;
   final DateTime createdAt;
 
+  /// Set when the server refused this item (bad data, no permission, record
+  /// gone…). The item is KEPT until the user retries or deletes it — it is
+  /// never thrown away silently.
+  String? failedReason;
+  DateTime? failedAt;
+
+  /// Sending attempts that hit a server error (for information).
+  int attempts;
+
   OutboxItem({
     required this.id,
     required this.method,
@@ -120,11 +129,19 @@ class OutboxItem {
     required this.body,
     this.tag,
     required this.createdAt,
+    this.failedReason,
+    this.failedAt,
+    this.attempts = 0,
   });
+
+  bool get failed => failedReason != null;
 
   Map<String, dynamic> toJson() => {
         'id': id, 'method': method, 'path': path, 'label': label, 'body': body, 'tag': tag,
         't': createdAt.millisecondsSinceEpoch,
+        'failed': failedReason,
+        'ft': failedAt?.millisecondsSinceEpoch,
+        'n': attempts,
       };
 
   static OutboxItem fromJson(Map j) => OutboxItem(
@@ -135,25 +152,50 @@ class OutboxItem {
         body: Map<String, dynamic>.from(j['body'] as Map? ?? {}),
         tag: j['tag'] as String?,
         createdAt: DateTime.fromMillisecondsSinceEpoch((j['t'] as num?)?.toInt() ?? 0),
+        failedReason: j['failed'] as String?,
+        failedAt: (j['ft'] as num?) == null ? null : DateTime.fromMillisecondsSinceEpoch((j['ft'] as num).toInt()),
+        attempts: (j['n'] as num?)?.toInt() ?? 0,
       );
 }
 
 /// Queue of writes made offline. Sent in order as soon as the phone is back
 /// online (see [NetworkStatus]).
+///
+/// What happens to an item when it is sent:
+///   * accepted                      → removed
+///   * no connection                 → kept; sending stops until back online
+///   * server busy / down (5xx, 429), session problem (401)
+///                                   → kept; sending pauses and retries later
+///                                     (5 s, 10 s, 20 s … up to 10 min)
+///   * refused (other 4xx)           → kept and marked failed with the reason;
+///                                     the user retries or deletes it (chat
+///                                     bubble, Profile → Offline use)
 class Outbox extends ChangeNotifier {
   Outbox._();
   static final instance = Outbox._();
   static const _key = 'outbox_v1';
+  static const _maxBackoff = Duration(minutes: 10);
 
   final List<OutboxItem> items = [];
   bool _loaded = false;
   bool flushing = false;
 
+  /// After a server error, no automatic sending before this time.
+  DateTime? _retryAfter;
+  int _serverErrors = 0;
+
   /// Sends one item; returns normally on success. Set by ApiService.
+  /// Throws [OfflineException], [RetryLaterException] or [RejectedException].
   Future<void> Function(OutboxItem item)? sender;
 
   /// Called after items were delivered (screens reload).
   final delivered = ValueNotifier<int>(0);
+
+  /// Items still waiting to be sent.
+  List<OutboxItem> get waiting => items.where((i) => !i.failed).toList();
+
+  /// Items the server refused, waiting for the user to retry or delete.
+  List<OutboxItem> get failedItems => items.where((i) => i.failed).toList();
 
   Future<void> load() async {
     if (_loaded) return;
@@ -185,26 +227,52 @@ class Outbox extends ChangeNotifier {
 
   List<OutboxItem> withTag(String tag) => items.where((i) => i.tag == tag).toList();
 
-  /// Send everything queued, oldest first. Stops at the first network error
-  /// (still offline); drops items the server rejects (e.g. chat deleted).
-  Future<void> flush() async {
+  /// Forget the server-error pause (e.g. the phone just came back online).
+  void resetBackoff() {
+    _retryAfter = null;
+    _serverErrors = 0;
+  }
+
+  /// Send everything waiting, oldest first. Items the server refuses are kept
+  /// as failed and sending continues with the next one. [force] ignores the
+  /// pause after server errors (user pressed Retry).
+  Future<void> flush({bool force = false}) async {
     await load();
-    if (flushing || items.isEmpty || sender == null) return;
+    if (flushing || sender == null) return;
+    if (!force && _retryAfter != null && DateTime.now().isBefore(_retryAfter!)) return;
+    if (waiting.isEmpty) return;
     flushing = true;
     notifyListeners();
     var sent = 0;
     try {
-      while (items.isNotEmpty) {
-        final item = items.first;
+      for (final item in waiting) {
         try {
           await sender!(item);
         } on OfflineException {
-          break;
-        } catch (_) {
-          // rejected by the server — don't retry forever
+          break; // keep it; sent when back online
+        } on RetryLaterException {
+          item.attempts++;
+          await _save();
+          _pause();
+          break; // keep it and everything after it, in order
+        } on RejectedException catch (e) {
+          item.failedReason = e.message;
+          item.failedAt = DateTime.now();
+          await _save();
+          notifyListeners();
+          continue; // the next items may still be fine
+        } catch (e) {
+          // unexpected (a bug): keep it visible rather than lose it
+          item.failedReason = 'Could not be sent ($e)';
+          item.failedAt = DateTime.now();
+          await _save();
+          notifyListeners();
+          continue;
         }
-        items.removeAt(0);
+        items.remove(item);
         sent++;
+        _serverErrors = 0;
+        _retryAfter = null;
         await _save();
         notifyListeners();
       }
@@ -215,8 +283,35 @@ class Outbox extends ChangeNotifier {
     }
   }
 
+  void _pause() {
+    _serverErrors++;
+    final seconds = 5 * (1 << (_serverErrors - 1).clamp(0, 10));
+    final wait = Duration(seconds: seconds) > _maxBackoff ? _maxBackoff : Duration(seconds: seconds);
+    _retryAfter = DateTime.now().add(wait);
+    // try again by itself after the pause, if the app is still open
+    Timer(wait, () => unawaited(flush()));
+  }
+
+  /// Send a failed item again (after the user fixed the reason, or to try anyway).
+  Future<void> retry(OutboxItem item) async {
+    item.failedReason = null;
+    item.failedAt = null;
+    await _save();
+    notifyListeners();
+    resetBackoff();
+    await flush(force: true);
+  }
+
+  /// Delete an item the user no longer wants to send.
+  Future<void> discard(OutboxItem item) async {
+    items.remove(item);
+    await _save();
+    notifyListeners();
+  }
+
   Future<void> clear() async {
     items.clear();
+    resetBackoff();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key);
     notifyListeners();
@@ -226,6 +321,23 @@ class Outbox extends ChangeNotifier {
 /// Thrown by the sender when the server can't be reached.
 class OfflineException implements Exception {
   const OfflineException();
+}
+
+/// Thrown by the sender when the server is busy or down (5xx, 429) or the
+/// session needs attention (401): keep the item and try again later.
+class RetryLaterException implements Exception {
+  final String message;
+  const RetryLaterException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// Thrown by the sender when the server refused the item itself (other 4xx).
+class RejectedException implements Exception {
+  final String message;
+  const RejectedException(this.message);
+  @override
+  String toString() => message;
 }
 
 /// Online / offline state for the banner and auto-refresh.
@@ -279,6 +391,7 @@ class NetworkStatus extends ValueNotifier<bool> {
     if (value) return;
     value = true;
     backOnline.value++;
+    Outbox.instance.resetBackoff(); // the earlier failures were the network, not the server
     unawaited(Outbox.instance.flush());
   }
 }

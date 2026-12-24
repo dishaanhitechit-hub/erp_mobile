@@ -37,7 +37,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       final data = await ApiService.instance.login(_emailCtrl.text.trim(), _passCtrl.text);
       if (!mounted) return;
       if (data['token'] != null || data['access_token'] != null) {
-        Navigator.pushReplacementNamed(context, '/home');
+        final consentRequired = data['user']?['consent_required'] == true;
+        Navigator.pushReplacementNamed(context, consentRequired ? '/consent' : '/home');
       } else {
         setState(() { _error = data['message'] ?? data['msg'] ?? 'Invalid credentials'; });
       }

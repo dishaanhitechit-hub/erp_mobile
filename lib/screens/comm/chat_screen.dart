@@ -62,7 +62,10 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Messages typed offline, shown with a clock until they are sent.
   List<Map<String, dynamic>> get _pending => [
         for (final i in Outbox.instance.withTag('chat:${widget.conversationId}'))
-          {'id': 'p${i.id}', 'isMine': true, 'type': 'text', 'content': i.body['content'], 'pending': true},
+          {
+            'id': 'p${i.id}', 'isMine': true, 'type': 'text', 'content': i.body['content'], 'pending': true,
+            'failed': i.failedReason, 'outboxItem': i,
+          },
       ];
 
   @override
@@ -301,7 +304,9 @@ class _Bubble extends StatelessWidget {
       const SizedBox(height: 3),
       Align(
         alignment: Alignment.bottomRight,
-        child: msg['pending'] == true
+        child: msg['pending'] == true && msg['failed'] != null
+            ? _FailedActions(item: msg['outboxItem'] as OutboxItem)
+            : msg['pending'] == true
             ? Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.schedule_rounded, size: 12, color: AppColors.textMuted),
                 const SizedBox(width: 3),
@@ -331,6 +336,30 @@ class _Bubble extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: body),
       ),
     );
+  }
+}
+
+/// Under a message the server refused: why, and Retry / Delete.
+class _FailedActions extends StatelessWidget {
+  final OutboxItem item;
+  const _FailedActions({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(color: AppColors.accent3, fontSize: 11, fontWeight: FontWeight.w600);
+    return Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.error_outline_rounded, size: 12, color: AppColors.accent3),
+        const SizedBox(width: 3),
+        Flexible(child: Text('Not sent: ${item.failedReason}', style: style, maxLines: 2, overflow: TextOverflow.ellipsis)),
+      ]),
+      const SizedBox(height: 2),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        InkWell(onTap: () => Outbox.instance.retry(item), child: Padding(padding: const EdgeInsets.all(3), child: Text('Retry', style: style))),
+        const SizedBox(width: 10),
+        InkWell(onTap: () => Outbox.instance.discard(item), child: Padding(padding: const EdgeInsets.all(3), child: Text('Delete', style: style))),
+      ]),
+    ]);
   }
 }
 

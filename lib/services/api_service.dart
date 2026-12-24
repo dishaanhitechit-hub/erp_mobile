@@ -8,6 +8,7 @@ import '../config/api.dart';
 import 'comm_notifier.dart';
 import 'offline_sync.dart';
 import 'offline_store.dart';
+import 'task_actions.dart';
 
 /// Flow (same as the web app):
 ///   login → pick project → POST /project/enter/{code} → project-scoped token
@@ -19,7 +20,10 @@ class ApiService extends ChangeNotifier {
         await _send(item.method, item.path, body: item.body, token: _projectToken ?? _loginToken);
       } on ApiException catch (e) {
         if (e.code == 0 || e.code == 408) throw const OfflineException();
-        rethrow;
+        // server busy / down, or the session needs a new login: try again later
+        if (e.code == 401 || e.code == 429 || e.code >= 500) throw RetryLaterException(e.message);
+        // the server refused this item: keep it and show why
+        throw RejectedException(e.message);
       }
     };
   }
@@ -129,6 +133,7 @@ class ApiService extends ChangeNotifier {
     // stop notifications first — unregistering the push token needs the login token
     await CommNotifier.instance.stop();
     await CommNotifier.clearSeen();
+    RunningTask.instance.clear();
     _loginToken = null;
     _projectToken = null;
     _user = null;

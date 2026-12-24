@@ -1,0 +1,591 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../services/api_service.dart';
+import '../../theme/app_theme.dart';
+import '../mis/mis_common.dart';
+
+/// Planning on mobile (same backend as the web app, /project-mgmt/planning):
+///  • Job Achievement — site engineer enters today's done quantities against
+///    the live L1 activities, and sees the month's report.
+///  • Micro Planning — this month's week targets (view only; planned on web).
+/// L1 Schedule, Monthly Plan and Promise Schedule use the generic list/detail.
+
+const _base = '/project-mgmt/planning';
+
+/// Quantity with up to 3 decimals, no trailing zeros.
+String fmtQty(dynamic v) {
+  if (v == null) return '—';
+  final n = v is num ? v : num.tryParse('$v');
+  if (n == null) return '—';
+  return NumberFormat('#,##0.###', 'en_IN').format(n);
+}
+
+/// Parses a typed quantity; null for blank, -1 for invalid / not positive.
+double? parseQty(String s) {
+  final t = s.trim();
+  if (t.isEmpty) return null;
+  final v = double.tryParse(t);
+  if (v == null || v <= 0) return -1;
+  return v;
+}
+
+Color planStateColor(String? s) => switch (s) {
+      'Completed' => Colors.green.shade700,
+      'On track' => AppColors.accent,
+      'Behind' => AppColors.accent3,
+      _ => AppColors.textMuted,
+    };
+
+String _month(DateTime d) => DateFormat('yyyy-MM').format(d);
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  JOB ACHIEVEMENT
+// ─────────────────────────────────────────────────────────────────────────────
+class JobAchievementScreen extends StatelessWidget {
+  final bool canEdit;
+  const JobAchievementScreen({super.key, this.canEdit = false});
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+        length: 2,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('Job Achievement'),
+            bottom: const TabBar(tabs: [Tab(text: 'Daily entry'), Tab(text: 'Report')]),
+          ),
+          body: TabBarView(children: [_DayTab(canEdit: canEdit), const _ReportTab()]),
+        ),
+      );
+}
+
+class _DayTab extends StatefulWidget {
+  final bool canEdit;
+  const _DayTab({required this.canEdit});
+  @override
+  State<_DayTab> createState() => _DayTabState();
+}
+
+class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
+  final _api = ApiService.instance;
+  DateTime _day = DateTime.now();
+  Map<String, dynamic>? _data;
+  String? _err;
+  bool _loading = true, _saving = false, _onlyToday = true;
+  final _qty = <String, TextEditingController>{};
+  final _loc = <String, TextEditingController>{};
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    for (final c in [..._qty.values, ..._loc.values]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final d = await _api.get('$_base/achievement/day-sheet', params: {'date': isoDay(_day)});
+      for (final c in [..._qty.values, ..._loc.values]) {
+        c.dispose();
+      }
+      _qty.clear();
+      _loc.clear();
+      if (!mounted) return;
+      setState(() => _data = d is Map ? Map<String, dynamic>.from(d) : {});
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _err = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _err = '$e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<Map<String, dynamic>> get _rows {
+    final r = _data?['rows'];
+    return r is List ? [for (final x in r) Map<String, dynamic>.from(x as Map)] : [];
+  }
+
+  TextEditingController _c(Map<String, TextEditingController> m, String k) => m.putIfAbsent(k, TextEditingController.new);
+
+  Future<void> _pickDay() async {
+    final now = DateTime.now();
+    final d = await showDatePicker(context: context, initialDate: _day, firstDate: DateTime(now.year - 1), lastDate: now);
+    if (d == null || !mounted) return;
+    if (_typed().isNotEmpty && !await _confirm('Discard the quantities you typed?')) return;
+    setState(() => _day = d);
+    _load();
+  }
+
+  Future<bool> _confirm(String msg) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(content: Text(msg), actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('No')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Yes')),
+        ]),
+      ) ??
+      false;
+
+  /// activityKey → typed qty (only filled rows).
+  Map<String, double> _typed() => {
+        for (final e in _qty.entries)
+          if (parseQty(e.value.text) != null) e.key: parseQty(e.value.text)!,
+      };
+
+  Future<void> _save() async {
+    final typed = _typed();
+    if (typed.isEmpty) return;
+    if (typed.values.any((v) => v < 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Quantities must be numbers above 0')));
+      return;
+    }
+    setState(() => _saving = true);
+    List warnings = const [];
+    final ok = await runAction(context, () async {
+      final r = await _api.post('$_base/achievement/entries', body: {
+        'projectCode': _api.projectCode,
+        'entryDate': isoDay(_day),
+        'entries': [
+          for (final e in typed.entries)
+            {'activityKey': e.key, 'qty': e.value, if (_c(_loc, e.key).text.trim().isNotEmpty) 'location': _c(_loc, e.key).text.trim()},
+        ],
+      });
+      if (r is Map && r['warnings'] is List) warnings = r['warnings'] as List;
+    }, 'Saved');
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (ok) {
+      if (warnings.isNotEmpty) {
+        showDialog(context: context, builder: (c) => AlertDialog(
+          title: const Text('Please check'),
+          content: Text(warnings.join('\n\n')),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+        ));
+      }
+      _load();
+    }
+  }
+
+  Future<void> _deleteEntry(Map e) async {
+    if (!await _confirm('Delete ${fmtQty(e['qty'])} entered on ${fmtDate(e['entryDate'])}?')) return;
+    if (!mounted) return;
+    if (await runAction(context, () => _api.delete('$_base/achievement/entries/${e['id']}'), 'Deleted')) _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final rows = _rows;
+    final shown = _onlyToday ? rows.where((r) => r['inPlanToday'] == true || (r['entries'] as List? ?? []).isNotEmpty).toList() : rows;
+    return Column(children: [
+      Material(
+        color: AppColors.bgCard,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Row(children: [
+            OutlinedButton.icon(
+              onPressed: _loading ? null : _pickDay,
+              icon: const Icon(Icons.event_rounded, size: 18),
+              label: Text(DateFormat('EEE, d MMM yyyy').format(_day)),
+            ),
+            const Spacer(),
+            FilterChip(
+              label: const Text('In plan today'),
+              selected: _onlyToday,
+              onSelected: (v) => setState(() => _onlyToday = v),
+            ),
+          ]),
+        ),
+      ),
+      Expanded(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _err != null
+                ? LoadError(_err!, onRetry: _load)
+                : RefreshIndicator(
+                    onRefresh: _load,
+                    child: shown.isEmpty
+                        ? ListView(children: [
+                            Padding(
+                              padding: const EdgeInsets.all(32),
+                              child: Text(
+                                rows.isEmpty
+                                    ? 'No approved L1 Schedule for this project yet.'
+                                    : 'Nothing planned for this day. Turn off "In plan today" to see every activity.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: AppColors.textSecondary),
+                              ),
+                            ),
+                          ])
+                        : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
+                            itemCount: shown.length,
+                            itemBuilder: (_, i) => _row(shown[i]),
+                          ),
+                  ),
+      ),
+      if (widget.canEdit && rows.isNotEmpty)
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _saving ? null : _save,
+                icon: _saving
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.save_rounded),
+                label: const Text('Save quantities'),
+              ),
+            ),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _row(Map<String, dynamic> r) {
+    final key = '${r['activityKey']}';
+    final unit = r['unit'] ?? '';
+    final entries = (r['entries'] as List? ?? []).cast<Map>();
+    final planned = (r['plannedQty'] as num?) ?? 0;
+    final doneTotal = ((r['doneBeforeToday'] as num?) ?? 0) + entries.fold<num>(0, (s, e) => s + ((e['qty'] as num?) ?? 0));
+    final muted = TextStyle(color: AppColors.textSecondary, fontSize: 12);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${r['itemName'] ?? key}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text('Planned ${fmtQty(planned)} $unit · done ${fmtQty(doneTotal)}'
+              '${planned > 0 ? ' (${(doneTotal * 100 / planned).toStringAsFixed(1)}%)' : ''}', style: muted),
+          Text('Month target ${fmtQty(r['monthTarget'])} · done ${fmtQty(r['doneThisMonth'])}'
+              '   Week target ${fmtQty(r['weekTarget'])} · done ${fmtQty(r['doneThisWeek'])}', style: muted),
+          for (final e in entries)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(children: [
+                Icon(Icons.check_circle_rounded, size: 16, color: Colors.green.shade700),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text('${fmtQty(e['qty'])} $unit${e['location'] != null ? ' · ${e['location']}' : ''}'
+                      '${e['createdBy'] != null ? ' · ${e['createdBy']}' : ''}', style: const TextStyle(fontSize: 13)),
+                ),
+                if (widget.canEdit)
+                  IconButton(
+                    tooltip: 'Delete entry',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.accent3),
+                    onPressed: () => _deleteEntry(e),
+                  ),
+              ]),
+            ),
+          if (widget.canEdit) ...[
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _c(_qty, key),
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(isDense: true, labelText: 'Done today', suffixText: '$unit'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _c(_loc, key),
+                  decoration: InputDecoration(isDense: true, labelText: 'Location', hintText: r['location']?.toString()),
+                ),
+              ),
+            ]),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+class _ReportTab extends StatefulWidget {
+  const _ReportTab();
+  @override
+  State<_ReportTab> createState() => _ReportTabState();
+}
+
+class _ReportTabState extends State<_ReportTab> with AutomaticKeepAliveClientMixin {
+  DateTime _month0 = DateTime(DateTime.now().year, DateTime.now().month);
+  Map<String, dynamic>? _data;
+  String? _err;
+  bool _loading = true;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final d = await ApiService.instance.get('$_base/achievement/summary', params: {'month': _month(_month0)});
+      if (mounted) setState(() => _data = d is Map ? Map<String, dynamic>.from(d) : {});
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _err = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _err = '$e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _shift(int by) {
+    setState(() => _month0 = DateTime(_month0.year, _month0.month + by));
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final now = DateTime.now();
+    final atLatest = _month0.year == now.year && _month0.month == now.month;
+    return Column(children: [
+      _MonthBar(month: _month0, onPrev: () => _shift(-1), onNext: atLatest ? null : () => _shift(1)),
+      Expanded(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _err != null
+                ? LoadError(_err!, onRetry: _load)
+                : RefreshIndicator(onRefresh: _load, child: _body()),
+      ),
+    ]);
+  }
+
+  Widget _body() {
+    final t = Map<String, dynamic>.from((_data?['totals'] as Map?) ?? {});
+    final rows = [for (final x in (_data?['rows'] as List? ?? [])) Map<String, dynamic>.from(x as Map)];
+    final rupee = NumberFormat.compactCurrency(locale: 'en_IN', symbol: '₹');
+    num v(String k) => (t[k] as num?) ?? 0;
+    String pctOf(num a, num b) => b > 0 ? '${(a * 100 / b).toStringAsFixed(1)}%' : '—';
+    return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 24), children: [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Wrap(spacing: 18, runSpacing: 10, children: [
+            _stat('Done (value)', rupee.format(v('doneValue')), pctOf(v('doneValue'), v('plannedValue'))),
+            _stat('Plan to date', rupee.format(v('planToDateValue')), null),
+            _stat('This month', rupee.format(v('monthDoneValue')), pctOf(v('monthDoneValue'), v('monthTargetValue'))),
+            _stat('Month target', rupee.format(v('monthTargetValue')), null),
+          ]),
+        ),
+      ),
+      if (_data?['monthlyNo'] == null)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text('No approved monthly plan for this month — month targets are blank.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+        ),
+      if (rows.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(32),
+          child: Text('No approved L1 Schedule for this project yet.',
+              textAlign: TextAlign.center, style: TextStyle(color: AppColors.textSecondary)),
+        ),
+      for (final r in rows)
+        Card(
+          margin: const EdgeInsets.only(top: 10),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text('${r['itemName']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                Pill('${r['state']}', planStateColor(r['state']?.toString())),
+              ]),
+              const SizedBox(height: 6),
+              _bar(r['overallPct']),
+              const SizedBox(height: 4),
+              Text('Done ${fmtQty(r['doneQty'])} of ${fmtQty(r['plannedQty'])} ${r['unit'] ?? ''}'
+                  ' · plan to date ${fmtQty(r['planToDateQty'])}', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+              Text('Month ${fmtQty(r['monthDoneQty'])} / ${fmtQty(r['monthTargetQty'])}'
+                  '${r['monthPct'] != null ? ' (${r['monthPct']}%)' : ''}'
+                  ' · ${fmtDate(r['plannedStart'])} → ${fmtDate(r['plannedFinish'])}',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+            ]),
+          ),
+        ),
+    ]);
+  }
+
+  Widget _stat(String label, String value, String? sub) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
+        Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        if (sub != null) Text(sub, style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+      ]);
+
+  Widget _bar(dynamic pct) {
+    final p = ((pct as num?) ?? 0).clamp(0, 100) / 100;
+    return Row(children: [
+      Expanded(
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(value: p.toDouble(), minHeight: 7, backgroundColor: AppColors.divider),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Text(pct == null ? '—' : '$pct%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+    ]);
+  }
+}
+
+class _MonthBar extends StatelessWidget {
+  final DateTime month;
+  final VoidCallback? onPrev, onNext;
+  const _MonthBar({required this.month, this.onPrev, this.onNext});
+  @override
+  Widget build(BuildContext context) => Material(
+        color: AppColors.bgCard,
+        child: Row(children: [
+          IconButton(onPressed: onPrev, icon: const Icon(Icons.chevron_left_rounded), tooltip: 'Previous month'),
+          Expanded(
+            child: Text(DateFormat('MMMM yyyy').format(month),
+                textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          IconButton(onPressed: onNext, icon: const Icon(Icons.chevron_right_rounded), tooltip: 'Next month'),
+        ]),
+      );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  MICRO PLANNING (view)
+// ─────────────────────────────────────────────────────────────────────────────
+class MicroPlanScreen extends StatefulWidget {
+  const MicroPlanScreen({super.key});
+  @override
+  State<MicroPlanScreen> createState() => _MicroPlanScreenState();
+}
+
+class _MicroPlanScreenState extends State<MicroPlanScreen> {
+  DateTime _month0 = DateTime(DateTime.now().year, DateTime.now().month);
+  Map<String, dynamic>? _data;
+  String? _err;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final d = await ApiService.instance.get('$_base/micro/by-month', params: {'month': _month(_month0)});
+      if (mounted) setState(() => _data = d is Map ? Map<String, dynamic>.from(d) : {});
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _err = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _err = '$e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _shift(int by) {
+    setState(() => _month0 = DateTime(_month0.year, _month0.month + by));
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Micro Planning')),
+        body: Column(children: [
+          _MonthBar(month: _month0, onPrev: () => _shift(-1), onNext: () => _shift(1)),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _err != null
+                    ? LoadError(_err!, onRetry: _load)
+                    : RefreshIndicator(onRefresh: _load, child: _body()),
+          ),
+        ]),
+      );
+
+  Widget _body() {
+    final items = [for (final x in (_data?['items'] as List? ?? [])) Map<String, dynamic>.from(x as Map)];
+    final muted = TextStyle(fontSize: 12, color: AppColors.textSecondary);
+    // The server answers 404 when the month has no approved monthly plan.
+    if (_data?['monthlyId'] == null) {
+      return ListView(children: [
+        Padding(
+          padding: const EdgeInsets.all(32),
+          child: Text('No approved monthly plan for ${DateFormat('MMM yyyy').format(_month0)} yet.',
+              textAlign: TextAlign.center, style: TextStyle(color: AppColors.textSecondary)),
+        ),
+      ]);
+    }
+    return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 24), children: [
+      Text('Monthly plan ${_data?['monthlyNo'] ?? ''} · ${_data?['workflowStatus'] ?? ''}'
+          '${_data?['editable'] == true ? '' : ' (not the live plan)'}', style: muted),
+      Text('Week targets are set on the web.', style: muted),
+      for (final w in (_data?['warnings'] as List? ?? []))
+        Padding(padding: const EdgeInsets.only(top: 6), child: Text('⚠ $w', style: TextStyle(fontSize: 12, color: AppColors.accent3))),
+      if (items.isEmpty)
+        Padding(padding: const EdgeInsets.all(32), child: Text('No activities in this plan.', textAlign: TextAlign.center, style: muted)),
+      for (final it in items)
+        Card(
+          margin: const EdgeInsets.only(top: 10),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${it['itemName']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text('Month target ${fmtQty(it['monthTarget'])} ${it['unit'] ?? ''} · weeks ${fmtQty(it['weekTotal'])}', style: muted),
+              const SizedBox(height: 6),
+              for (final w in (it['weeks'] as List? ?? []).cast<Map>())
+                if (w['targetQty'] != null || ((w['achievedQty'] as num?) ?? 0) > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Row(children: [
+                      SizedBox(width: 92, child: Text('Wk ${DateFormat('d MMM').format(DateTime.parse('${w['weekStart']}'))}',
+                          style: const TextStyle(fontSize: 13))),
+                      Expanded(
+                        child: Text('${fmtQty(w['achievedQty'])} / ${fmtQty(w['targetQty'])}'
+                            '${w['responsibleName'] != null ? ' · ${w['responsibleName']}' : ''}'
+                            '${w['location'] != null ? ' · ${w['location']}' : ''}',
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: w['targetQty'] != null && ((w['achievedQty'] as num?) ?? 0) >= (w['targetQty'] as num)
+                                    ? Colors.green.shade700
+                                    : AppColors.textPrimary)),
+                      ),
+                    ]),
+                  ),
+            ]),
+          ),
+        ),
+    ]);
+  }
+}

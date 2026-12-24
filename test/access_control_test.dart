@@ -20,10 +20,38 @@ void main() {
     expect(all['user_id_password']!.canView, isFalse);
   });
 
-  test('user without project sees only Master', () {
+  test('user without project sees Master and their own MIS work', () {
     AccessControl.role = Roles.user;
     final sections = visibleSections.map((s) => s.key).toList();
-    expect(sections, ['master']);
+    expect(sections, ['master', 'mis']);
+    final mis = visibleSections.last.visibleModules.map((m) => m.key).toSet();
+    expect(mis, {'to_do_list', 'task_tracker', 'mis_boards', 'my_performance'});
+  });
+
+  test('new web modules are on mobile and open a screen', () {
+    AccessControl.role = Roles.user;
+    AccessControl.serverPermissions = {
+      'bank_statement.VIEW': true, 'fund_head.VIEW': true, 'cash_flow.VIEW': true,
+      'accounting_trial_balance.VIEW': true, 'accounting_vendor_ledger.VIEW': true,
+    };
+    final all = {for (final s in allSections) for (final m in s.modules) m.key: m};
+    for (final k in ['bank_statement', 'fund_head', 'cash_flow', 'accounting_trial_balance', 'accounting_vendor_ledger']) {
+      expect(all[k]!.canView, isTrue, reason: k);
+      expect(all[k]!.available, isTrue, reason: k);
+      expect(all[k]!.kind, ModuleKind.filtered, reason: k);
+    }
+    expect(all['accounting_vendor_ledger']!.picker!.param, 'vendor_id');
+    expect(all['accounting_day_book']!.canView, isFalse);
+    expect(all['to_do_list']!.kind, ModuleKind.native);
+  });
+
+  test('Issues & Requests follows the server member check', () {
+    final issues = allSections.expand((s) => s.modules).firstWhere((m) => m.key == 'issue_tracker');
+    IssueAccess.set(show: false, edit: false);
+    expect(issues.canView, isFalse);
+    IssueAccess.set(show: true, edit: true);
+    expect(issues.canView, isTrue);
+    IssueAccess.set(show: false, edit: false);
   });
 
   test('permission keys match case-insensitively', () {
@@ -62,5 +90,15 @@ void main() {
     expect(all.every((m) => m.section != null), isTrue);
     final so = all.firstWhere((m) => m.key == 'service_order');
     expect(so.permissionKey, 'order');
+  });
+
+  test('entry on mobile is only DPR (+ MIS tasks); every other module is view only', () {
+    expect(AccessControl.editableOnMobile, {'daily_progress_report'});
+    expect(AccessControl.misActionsOnMobile, isTrue);
+    AccessControl.role = Roles.user;
+    final all = {for (final s in allSections) for (final m in s.modules) m.key: m};
+    AccessControl.serverPermissions = {for (final k in all.keys) '$k.EDIT': true};
+    final editable = {for (final m in all.values) if (m.canEdit) m.key};
+    expect(editable, {'daily_progress_report'});
   });
 }

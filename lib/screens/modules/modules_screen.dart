@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../config/access_control.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
@@ -12,7 +13,7 @@ class ModulesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Rebuild when the project (and so the permissions) changes.
-    return ListenableBuilder(listenable: ApiService.instance, builder: (context, _) => _build(context));
+    return ListenableBuilder(listenable: Listenable.merge([ApiService.instance, IssueAccess.changed]), builder: (context, _) => _build(context));
   }
 
   Widget _build(BuildContext context) {

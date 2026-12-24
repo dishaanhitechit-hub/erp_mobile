@@ -33,7 +33,7 @@ void main() {
     expect(bytes.length, greaterThan(1000));
   });
 
-  test('outbox queues offline writes, sends them in order, drops rejected ones', () async {
+  test('outbox queues offline writes, sends them in order, keeps rejected ones for the user', () async {
     SharedPreferences.setMockInitialValues({});
     final box = Outbox.instance;
     await box.clear();
@@ -49,12 +49,14 @@ void main() {
 
     final sent = <String>[];
     box.sender = (i) async {
-      if (i.tag == 'ping') throw Exception('rejected');
+      if (i.tag == 'ping') throw const RejectedException('rejected');
       sent.add('${i.body['content']}');
     };
     await box.flush();
     expect(sent, ['a', 'b']);
-    expect(box.items, isEmpty);
+    // the refused ping is kept (with its reason) until the user retries or deletes it
+    expect(box.items.map((i) => i.tag), ['ping']);
+    expect(box.failedItems.single.failedReason, 'rejected');
   });
 
   test('themes switch the colours the screens read', () {

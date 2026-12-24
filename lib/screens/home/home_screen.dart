@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import '../../config/access_control.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/pp_widgets.dart';
 import '../modules/section_screen.dart';
 import '../project/project_picker.dart';
+import '../mis/my_work_card.dart';
 
 /// PhonePe-style home: brand header, project card, then one card per
 /// navbar section with a 4-column icon grid.
@@ -16,7 +18,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final api = ApiService.instance;
     return ListenableBuilder(
-      listenable: api,
+      listenable: Listenable.merge([api, IssueAccess.changed]),
       builder: (context, _) {
         final sections = visibleSections;
         return CustomScrollView(
@@ -30,6 +32,8 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
+            // MIS: my tasks / follow-ups waiting on me / my score
+            const SliverToBoxAdapter(child: MyWorkCard()),
             if (sections.isEmpty)
               SliverToBoxAdapter(
                 child: EmptyState(

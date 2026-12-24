@@ -9,7 +9,28 @@ import 'package:flutter/material.dart';
 import 'access_control.dart';
 
 /// list/report: generic screens. dpr: Daily Progress Report (photos + AI report).
-enum ModuleKind { list, report, dpr }
+/// filtered: report with date / month / account filters (Central Accounting,
+/// Cash Flow, Bank Statements…). native: a hand-built screen chosen by key
+/// in module_router.dart (To-Do, Follow-ups, Boards, Issues…).
+enum ModuleKind { list, report, dpr, filtered, native }
+
+/// Filter shown on top of a [ModuleKind.filtered] report.
+///   range → from/to dates (defaults to this financial year, or today)
+///   asOf  → one "as on" date (defaults to today)
+///   month → a month (defaults to this month)
+enum ReportFilter { none, range, asOf, month }
+
+/// "Pick a vendor / bank / cost centre first" for ledgers that need one.
+class AccountPicker {
+  /// What is being picked, e.g. "vendor" (used in "Choose vendor").
+  final String label;
+  /// List endpoint the choices come from (not project scoped).
+  final String endpoint;
+  /// Query param the chosen id is sent as.
+  final String param;
+  final String idKey;
+  const AccountPicker({required this.label, required this.endpoint, required this.param, this.idKey = 'id'});
+}
 
 class ErpModule {
   /// Unique key — same as the web frontend's permissionKey.
@@ -41,6 +62,21 @@ class ErpModule {
   final String? titleKey;
   final String? subtitleKey;
 
+  // ── filtered reports ──
+  final ReportFilter filter;
+  /// Param names for the dates (range: from/to · asOf and month: dateParam).
+  /// A month is sent as YYYY-MM when dateParam is "month", else as the 1st.
+  final String fromParam, toParam, dateParam;
+  /// Range starts at today instead of the financial year (Day Book).
+  final bool rangeDefaultsToday;
+  /// The report's own project param ("project_code" for accounting). When
+  /// set, the screen offers "This project / All projects".
+  final String? projectParam;
+  final AccountPicker? picker;
+
+  /// Shown to everyone signed in (own work, e.g. My To-Do) — no permission needed.
+  final bool alwaysVisible;
+
   const ErpModule({
     required this.key,
     this.permissionKey,
@@ -54,14 +90,26 @@ class ErpModule {
     this.kind = ModuleKind.list,
     this.titleKey,
     this.subtitleKey,
+    this.filter = ReportFilter.none,
+    this.fromParam = 'from_date',
+    this.toParam = 'to_date',
+    this.dateParam = 'as_of_date',
+    this.rangeDefaultsToday = false,
+    this.projectParam,
+    this.picker,
+    this.alwaysVisible = false,
   });
 
-  bool get available => endpoint != null;
+  bool get available => endpoint != null || kind == ModuleKind.native;
   /// Navbar section this module sits in (settings, master, resources…).
   String? get section => _sectionOf[key];
 
-  AccessLevel get access =>
-      AccessControl.levelFor(key, permissionKey: permissionKey, section: section);
+  AccessLevel get access {
+    final level = AccessControl.levelFor(key, permissionKey: permissionKey, section: section);
+    if (alwaysVisible && level == AccessLevel.hidden) return AccessLevel.view;
+    if (key == 'issue_tracker') return IssueAccess.visible ? AccessLevel.view : AccessLevel.hidden;
+    return level;
+  }
   bool get canView => access != AccessLevel.hidden;
   bool get canEdit => access == AccessLevel.edit;
   bool get canApprove => AccessControl.canApprove(permissionKey ?? key);
@@ -187,6 +235,8 @@ const _resources = ModuleSection(
       ErpModule(key: 'contact_dairy_materials', title: 'Materials', icon: Icons.contacts_rounded),
       ErpModule(key: 'contact_dairy_work_force', title: 'Work Force', icon: Icons.groups_rounded),
       ErpModule(key: 'contact_dairy_plant_machinery', title: 'Plant & Machinery', icon: Icons.agriculture_rounded),
+      ErpModule(key: 'hr_gang_tracker', title: 'Gang Tracker', icon: Icons.engineering_rounded,
+          endpoint: '/hr/gang-tracker', projectScoped: false),
     ]),
   ],
 );
@@ -202,15 +252,18 @@ const _project = ModuleSection(
       ErpModule(key: 'extra_work', title: 'Extra Work', icon: Icons.add_task_rounded),
     ]),
     ModuleGroup('Planning', [
-      ErpModule(key: 'l1_schedule', title: 'L1 Schedule', icon: Icons.calendar_month_rounded),
-      ErpModule(key: 'monthly_planning', title: 'Monthly Planning', icon: Icons.event_note_rounded),
-      ErpModule(key: 'micro_planning', title: 'Micro Planning', icon: Icons.view_timeline_rounded),
-      ErpModule(key: 'promise_schedule', title: 'Promise Schedule', icon: Icons.handshake_rounded),
+      ErpModule(key: 'l1_schedule', title: 'L1 Schedule', icon: Icons.calendar_month_rounded,
+          endpoint: '/project-mgmt/planning/l1/list', detail: '/project-mgmt/planning/l1'),
+      ErpModule(key: 'monthly_planning', title: 'Monthly Planning', icon: Icons.event_note_rounded,
+          endpoint: '/project-mgmt/planning/monthly/list', detail: '/project-mgmt/planning/monthly'),
+      ErpModule(key: 'micro_planning', title: 'Micro Planning', icon: Icons.view_timeline_rounded, kind: ModuleKind.native),
+      ErpModule(key: 'promise_schedule', title: 'Promise Schedule', icon: Icons.handshake_rounded,
+          endpoint: '/project-mgmt/planning/promise/list', detail: '/project-mgmt/planning/promise'),
     ]),
     ModuleGroup('Progress', [
       ErpModule(key: 'daily_progress_report', title: 'Daily Progress', icon: Icons.photo_camera_rounded,
           endpoint: '/project-mgmt/dpr/list', kind: ModuleKind.dpr),
-      ErpModule(key: 'job_achievement', title: 'Job Achievement', icon: Icons.emoji_events_rounded),
+      ErpModule(key: 'job_achievement', title: 'Job Achievement', icon: Icons.emoji_events_rounded, kind: ModuleKind.native),
     ]),
     ModuleGroup('Register', [
       ErpModule(key: 'drawing_register', title: 'Drawing Register', icon: Icons.architecture_rounded,
@@ -285,6 +338,17 @@ const _finance = ModuleSection(
           endpoint: '/finance/journal-entry/list', detail: '/finance/journal-entry'),
       ErpModule(key: 'petty_cash', title: 'Petty Cash', icon: Icons.wallet_rounded,
           endpoint: '/finance/petty-cash/docket-voucher/list', detail: '/finance/petty-cash/docket-voucher'),
+      ErpModule(key: 'bank_statement', title: 'Bank Statements', icon: Icons.account_balance_rounded,
+          endpoint: '/finance/bank-statement/transactions', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, fromParam: 'fromDate', toParam: 'toDate', projectParam: 'site',
+          params: {'pageSize': '500'}),
+      ErpModule(key: 'fund_head', title: 'Fund Heads', icon: Icons.savings_rounded,
+          endpoint: '/finance/fund-head/tree', projectScoped: false, kind: ModuleKind.filtered,
+          params: {'includeShared': 'true'},
+          picker: AccountPicker(label: 'bank account', endpoint: '/master/bank-cash/list', param: 'bankCashId')),
+      ErpModule(key: 'cash_flow', title: 'Cash Flow', icon: Icons.water_rounded,
+          endpoint: '/finance/cash-flow', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.month, dateParam: 'month', projectParam: 'projectCode'),
       ErpModule(key: 'ledger_view', title: 'My Ledger', icon: Icons.menu_book_rounded,
           endpoint: '/finance/my-ledger', kind: ModuleKind.report),
     ]),
@@ -293,12 +357,66 @@ const _finance = ModuleSection(
           endpoint: '/finance/profit-loss', kind: ModuleKind.report),
       ErpModule(key: 'balance_sheet', title: 'Balance Sheet', icon: Icons.balance_rounded,
           endpoint: '/finance/balance-sheet', kind: ModuleKind.report),
-      ErpModule(key: 'cash_flow', title: 'Cash Flow', icon: Icons.water_rounded),
       ErpModule(key: 'gst_reconciliation', title: 'GST Reconciliation', icon: Icons.percent_rounded),
       ErpModule(key: 'vendor_liability', title: 'Vendor Liability', icon: Icons.assignment_late_rounded),
     ]),
+    ModuleGroup('Central Accounting', [
+      ErpModule(key: 'accounting_project_summary', title: 'Project Summary', icon: Icons.dashboard_rounded,
+          endpoint: '$_acc/project-summary', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_trial_balance', title: 'Trial Balance', icon: Icons.balance_rounded,
+          endpoint: '$_acc/trial-balance', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_profit_loss', title: 'Profit & Loss (Central)', icon: Icons.insights_rounded,
+          endpoint: '$_acc/profit-loss', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_balance_sheet', title: 'Balance Sheet (Central)', icon: Icons.account_balance_wallet_rounded,
+          endpoint: '$_acc/balance-sheet', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.asOf, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_group_ledger', title: 'Group Ledger', icon: Icons.account_tree_rounded,
+          endpoint: '$_acc/group-ledger', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_vendor_ledger', title: 'Vendor Ledger', icon: Icons.storefront_rounded,
+          endpoint: '$_acc/vendor-ledger', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code',
+          picker: AccountPicker(label: 'vendor', endpoint: '/master/ledger/list', param: 'vendor_id')),
+      ErpModule(key: 'accounting_customer_ledger', title: 'Customer Ledger', icon: Icons.person_pin_rounded,
+          endpoint: '$_acc/customer-ledger', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code',
+          picker: AccountPicker(label: 'customer', endpoint: '/master/ledger/list', param: 'vendor_id')),
+      ErpModule(key: 'accounting_bank_ledger', title: 'Bank Ledger', icon: Icons.account_balance_rounded,
+          endpoint: '$_acc/bank-ledger', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code',
+          picker: AccountPicker(label: 'bank / cash account', endpoint: '/master/bank-cash/list', param: 'bank_cash_id')),
+      ErpModule(key: 'accounting_cc_ledger', title: 'CC-Code Ledger', icon: Icons.hub_rounded,
+          endpoint: '$_acc/cc-ledger', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code',
+          picker: AccountPicker(label: 'cost centre', endpoint: '/master/cc-code/list', param: 'cc_id')),
+      ErpModule(key: 'accounting_day_book', title: 'Day Book', icon: Icons.today_rounded,
+          endpoint: '$_acc/day-book', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, rangeDefaultsToday: true, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_voucher_register', title: 'Voucher Register', icon: Icons.receipt_long_rounded,
+          endpoint: '$_acc/voucher-register', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_outstanding_payables', title: 'Outstanding Payables', icon: Icons.call_made_rounded,
+          endpoint: '$_acc/outstanding-payables', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.asOf, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_outstanding_receivables', title: 'Outstanding Receivables', icon: Icons.call_received_rounded,
+          endpoint: '$_acc/outstanding-receivables', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.asOf, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_gst_summary', title: 'GST Summary', icon: Icons.percent_rounded,
+          endpoint: '$_acc/gst-summary', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.range, projectParam: 'project_code'),
+      ErpModule(key: 'accounting_financial_year', title: 'Financial Year', icon: Icons.date_range_rounded,
+          endpoint: '$_acc/financial-year', projectScoped: false, kind: ModuleKind.filtered),
+      ErpModule(key: 'accounting_opening_balance', title: 'Opening Balance', icon: Icons.start_rounded,
+          endpoint: '$_acc/opening-balance', projectScoped: false, kind: ModuleKind.filtered,
+          projectParam: 'project_code'),
+    ]),
   ],
 );
+
+const _acc = '/finance/accounting';
 
 const _hr = ModuleSection(
   key: 'hr', title: 'HRMS', shortTitle: 'HRMS', icon: Icons.groups_rounded,
@@ -326,10 +444,9 @@ const _hr = ModuleSection(
     ModuleGroup('Reports & Others', [
       ErpModule(key: 'performance_appraisal', title: 'Performance', icon: Icons.star_rate_rounded,
           endpoint: '/hr/performance/reviews', projectScoped: false),
+      ErpModule(key: 'fy_kra', title: 'Financial KRA', icon: Icons.flag_rounded),
       ErpModule(key: 'discipline', permissionKey: 'performance_appraisal', title: 'Discipline', icon: Icons.rule_rounded,
           endpoint: '/hr/performance/discipline', projectScoped: false),
-      ErpModule(key: 'hr_gang_tracker', title: 'Gang Tracker', icon: Icons.engineering_rounded,
-          endpoint: '/hr/gang-tracker', projectScoped: false),
       ErpModule(key: 'it_office_asset', title: 'IT & Office Asset', icon: Icons.computer_rounded),
       ErpModule(key: 'travel_expense', title: 'Travel & Expense', icon: Icons.flight_takeoff_rounded),
       ErpModule(key: 'org_structure', title: 'Org Structure', icon: Icons.account_tree_rounded),
@@ -342,17 +459,37 @@ const _hr = ModuleSection(
 const _mis = ModuleSection(
   key: 'mis', title: 'MIS', shortTitle: 'MIS', icon: Icons.checklist_rounded,
   groups: [
-    ModuleGroup('Task Management', [
-      ErpModule(key: 'task_tracker', title: 'Task Tracker', icon: Icons.track_changes_rounded),
-      ErpModule(key: 'to_do_list', title: 'To-do List', icon: Icons.checklist_rounded),
-      ErpModule(key: 'schedule_compliance', title: 'Schedule Compliance', icon: Icons.schedule_rounded),
+    ModuleGroup('My Work', [
+      ErpModule(key: 'to_do_list', title: 'My To-Do', icon: Icons.checklist_rounded,
+          kind: ModuleKind.native, projectScoped: false, alwaysVisible: true),
+      ErpModule(key: 'task_tracker', title: 'Follow-ups', icon: Icons.swap_horiz_rounded,
+          kind: ModuleKind.native, projectScoped: false, alwaysVisible: true),
+      ErpModule(key: 'mis_boards', title: 'Sprint Board', icon: Icons.view_kanban_rounded,
+          kind: ModuleKind.native, projectScoped: false, alwaysVisible: true),
+      ErpModule(key: 'my_performance', title: 'My Score', icon: Icons.insights_rounded,
+          kind: ModuleKind.native, projectScoped: false, alwaysVisible: true),
+    ]),
+    ModuleGroup('Reports', [
+      ErpModule(key: 'schedule_compliance', title: 'Schedule Compliance', icon: Icons.schedule_rounded,
+          endpoint: '/mis/compliance', projectScoped: false, kind: ModuleKind.filtered,
+          filter: ReportFilter.month, dateParam: 'date', projectParam: 'projectCode', params: {'period': 'month'}),
+    ]),
+  ],
+);
+
+const _support = ModuleSection(
+  key: 'support', title: 'Issues & Requests', shortTitle: 'Support', icon: Icons.bug_report_rounded,
+  groups: [
+    ModuleGroup('Issues & Requests', [
+      ErpModule(key: 'issue_tracker', title: 'Issues & Requests', icon: Icons.bug_report_rounded,
+          kind: ModuleKind.native, projectScoped: false),
     ]),
   ],
 );
 
 /// Order matches the web sidebar.
 const List<ModuleSection> allSections = [
-  _settings, _master, _resources, _project, _asset, _logistics, _finance, _hr, _mis,
+  _settings, _master, _resources, _project, _asset, _logistics, _finance, _hr, _mis, _support,
 ];
 
 final Map<String, String> _sectionOf = {

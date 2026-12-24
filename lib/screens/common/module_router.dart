@@ -4,8 +4,27 @@ import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../project/project_picker.dart';
 import '../dpr/dpr_screens.dart';
+import '../issues/issues_screen.dart';
+import '../mis/followups_screen.dart';
+import '../mis/my_tasks_screen.dart';
+import '../mis/performance_screen.dart';
+import '../mis/sprint_board_screen.dart';
+import '../planning/planning_screens.dart';
+import 'filtered_report_screen.dart';
 import 'list_screen.dart';
 import 'report_screen.dart';
+
+/// Hand-built screens for [ModuleKind.native] modules, by module key.
+Widget? nativeScreen(String key, [ErpModule? m]) => switch (key) {
+      'to_do_list' => const MyTasksScreen(),
+      'task_tracker' => const FollowupsScreen(),
+      'mis_boards' => const SprintBoardScreen(),
+      'my_performance' => const MyPerformanceScreen(),
+      'issue_tracker' => const IssuesScreen(),
+      'job_achievement' => JobAchievementScreen(canEdit: m?.canEdit ?? false),
+      'micro_planning' => const MicroPlanScreen(),
+      _ => null,
+    };
 
 /// Single entry point for opening any module — checks availability,
 /// access level and project selection before navigating.
@@ -14,7 +33,8 @@ Future<void> openModule(BuildContext context, ErpModule m) async {
     _toast(context, 'You don\'t have access to ${m.title}');
     return;
   }
-  if (!m.available) {
+  final native = m.kind == ModuleKind.native ? nativeScreen(m.key, m) : null;
+  if (!m.available || (m.kind == ModuleKind.native && native == null)) {
     _comingSoon(context, m);
     return;
   }
@@ -30,6 +50,8 @@ Future<void> openModule(BuildContext context, ErpModule m) async {
         ModuleKind.report => ReportScreen(module: m),
         ModuleKind.dpr => DprScreen(module: m),
         ModuleKind.list => ListScreen(module: m),
+        ModuleKind.filtered => FilteredReportScreen(module: m),
+        ModuleKind.native => native!,
       },
     ),
   );

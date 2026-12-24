@@ -29,6 +29,8 @@
 //        'payroll': AccessLevel.hidden,
 // ─────────────────────────────────────────────────────────────────────────────
 
+import 'package:flutter/foundation.dart';
+
 enum AccessLevel { hidden, view, edit }
 
 class AccessControl {
@@ -43,9 +45,19 @@ class AccessControl {
   /// Turn on once the add/edit forms exist in the app.
   static const bool allowEdit = false;
 
-  /// Modules whose add/edit screens already exist in the app. These keep the
-  /// user's real EDIT permission even while [allowEdit] is off.
+  /// Modules where data can be entered on mobile. They keep the user's real
+  /// EDIT permission (from the project) even while [allowEdit] is off.
+  /// For now entry on mobile = DPR + tasks (see [misActionsOnMobile]) only.
+  /// To open another module, add its key here once its form is built,
+  /// e.g. 'job_achievement' (daily qty entry screen already exists).
   static const Set<String> editableOnMobile = {'daily_progress_report'};
+
+  /// MIS tasks: create Self / Team Tasks, start / finish them and their team
+  /// parts, act on follow-ups handed to you. This is the user's own work, so it
+  /// stays on even while [allowEdit] is off; "Assign to", edit and delete of other
+  /// people's tasks still follow the self_task_all permission on the server.
+  /// The server still checks every permission. Set false to make it view-only.
+  static const bool misActionsOnMobile = true;
 
   /// Level for every module when [useRbac] is off.
   static const AccessLevel defaultLevel = AccessLevel.view;
@@ -128,4 +140,21 @@ class Roles {
         user => 'General User',
         _ => role.replaceAll('_', ' '),
       };
+}
+
+/// Issues & Requests has its own member list (not role permissions): the
+/// server says whether to show the menu. Filled by [IssueAccess.refresh]
+/// after login / project change; the Home and Modules screens listen to it.
+class IssueAccess {
+  IssueAccess._();
+  static final ValueNotifier<int> changed = ValueNotifier(0);
+  static bool visible = false;
+  static bool canEdit = false;
+
+  static void set({required bool show, required bool edit}) {
+    if (show == visible && edit == canEdit) return;
+    visible = show;
+    canEdit = edit;
+    changed.value++;
+  }
 }

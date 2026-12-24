@@ -7,6 +7,7 @@ import '../../services/offline_sync.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/pp_widgets.dart';
 import '../project/project_picker.dart';
+import '../mis/my_work_card.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -47,6 +48,7 @@ class ProfileScreen extends StatelessWidget {
               ]),
             ),
             const SizedBox(height: 12),
+            const MyWorkCard(),
             _card([
               _tile(Icons.apartment_rounded, 'Current project',
                   p == null ? 'Not selected' : '${p['projectCode']} • ${p['projectName'] ?? ''}',
@@ -143,6 +145,66 @@ Future<void> showThemePicker(BuildContext context) => showModalBottomSheet(
         ),
       ),
     );
+
+/// Things the server refused: why, with Retry / Delete for each.
+class _NotSentBox extends StatelessWidget {
+  final List<OutboxItem> items;
+  const _NotSentBox({required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
+      decoration: BoxDecoration(
+        color: AppColors.accent3.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.accent3.withValues(alpha: 0.35)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Not sent — the server refused these',
+            style: TextStyle(color: AppColors.accent3, fontSize: 12.5, fontWeight: FontWeight.w700)),
+        for (final item in items)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(
+                    [item.label.isEmpty ? item.path : item.label, if (item.body['content'] is String) '"${item.body['content']}"']
+                        .join(' • '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: AppColors.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  Text('${item.failedReason}${item.failedAt == null ? '' : ' • ${savedAgo(item.failedAt!)}'}',
+                      maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 11.5)),
+                ]),
+              ),
+              TextButton(onPressed: () => Outbox.instance.retry(item), child: const Text('Retry')),
+              TextButton(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: const Text('Delete this item?'),
+                      content: const Text('It will not be sent. This cannot be undone.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                        TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+                      ],
+                    ),
+                  );
+                  if (ok == true) await Outbox.instance.discard(item);
+                },
+                child: const Text('Delete'),
+              ),
+            ]),
+          ),
+      ]),
+    );
+  }
+}
 
 class _ThemeSwatch extends StatelessWidget {
   final AppPalette p;
@@ -263,7 +325,8 @@ class _OfflineCardState extends State<_OfflineCard> {
       builder: (context, _) {
         final sync = OfflineSync.instance;
         final online = NetworkStatus.instance.online;
-        final pending = Outbox.instance.items.length;
+        final pending = Outbox.instance.waiting.length;
+        final failed = Outbox.instance.failedItems;
         final last = sync.lastSync;
         return Container(
           margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -291,6 +354,7 @@ class _OfflineCardState extends State<_OfflineCard> {
                 last == null ? 'Not synced yet' : 'Last synced ${savedAgo(last)}',
                 '${_stats.$1} saved • ${_size(_stats.$2)}',
                 if (pending > 0) '$pending waiting to send',
+                if (failed.isNotEmpty) '${failed.length} not sent',
               ].join('  •  '),
               style: TextStyle(color: AppColors.textMuted, fontSize: 12),
             ),
@@ -302,6 +366,10 @@ class _OfflineCardState extends State<_OfflineCard> {
             ] else if (sync.lastError != null) ...[
               const SizedBox(height: 6),
               Text(sync.lastError!, style: TextStyle(color: AppColors.accent3, fontSize: 12)),
+            ],
+            if (failed.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _NotSentBox(items: failed),
             ],
             const SizedBox(height: 12),
             Row(children: [

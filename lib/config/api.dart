@@ -11,4 +11,17 @@ class ApiConfig {
   static const String enterProject = '/project/enter'; // + /{projectCode}
   static const String me           = '/auth/me';
   static const String userFile     = '/auth/user-file'; // + /{userId}/profile
+
+  // MIS — same endpoints as the web (erp-frontend API_ENDPOINTS.MIS / HR.PERFORMANCE)
+  static const String misTasks      = '/mis/tasks';          // GET ?scope=mine … · POST · /{id} · /{id}/status · /{id}/comments
+  static const String misFollowups  = '/mis/followups';      // GET ?scope=mine|supervised|involved · /{id} · /{id}/start|handoff|return|close|reject|assign
+  static const String misCompliance = '/mis/compliance';     // GET ?period=month|week
+  static const String misSprints    = '/mis/sprints';        // GET ?projectCode=&status= (Boards + follow-ups)
+  static const String misWorkItems  = '/mis/work-items';     // Boards: GET list/tree · /{id} PUT · /{id}/state PATCH
+  static const String scoreMe       = '/hr/performance/score/me'; // GET ?period=month|week
+  static const String employeeMe    = '/hr/employee/me';
+
+  // Consent
+  static const String consentStatus = '/auth/consent/status'; // GET
+  static const String consentAccept = '/auth/consent/accept'; // POST
 }
