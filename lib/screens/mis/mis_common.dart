@@ -15,8 +15,11 @@ const priorities = ['Low', 'Medium', 'High', 'Critical'];
 const taskPriorities = ['Immediate', 'Scheduled'];
 const defaultTaskPriority = 'Scheduled';
 
+/// Lighter on the dark theme, so the words stay readable.
+Color _ink(Color c) => AppColors.palette.isDark ? Color.lerp(c, Colors.white, 0.5)! : c;
+
 /// State colours (text is always shown too — never colour alone).
-Color statusColor(String? s) => switch (s) {
+Color statusColor(String? s) => _ink(switch (s) {
       'In Progress' => const Color(0xFF2563EB),
       'On Hold' => const Color(0xFFB45309),
       'Done' => const Color(0xFF047857),
@@ -24,7 +27,7 @@ Color statusColor(String? s) => switch (s) {
       'Review' => const Color(0xFF6D28D9),
       'Pending' => const Color(0xFFB45309),
       _ => const Color(0xFF4B5563),
-    };
+    });
 
 /// Team tasks (indigo, like the web).
 const teamColor = Color(0xFF4F46E5);
@@ -36,21 +39,21 @@ Color partColor(String? s) => switch (s) {
       _ => AppColors.textMuted,
     };
 
-Color priorityColor(String? p) => switch (p) {
+Color priorityColor(String? p) => _ink(switch (p) {
       'Critical' || 'Immediate' => const Color(0xFFB91C1C),
       'Scheduled' => const Color(0xFF0369A1),
       'High' => const Color(0xFFC2410C),
       'Medium' => const Color(0xFF0369A1),
       _ => const Color(0xFF6B7280),
-    };
+    });
 
-Color gradeColor(String? g) => switch (g) {
+Color gradeColor(String? g) => _ink(switch (g) {
       'Excellent' => const Color(0xFF047857),
       'Good' => const Color(0xFF1D4ED8),
       'Average' => const Color(0xFFB45309),
       'Needs Improvement' => const Color(0xFFB91C1C),
       _ => const Color(0xFF6B7280),
-    };
+    });
 
 class Pill extends StatelessWidget {
   final String text;
@@ -62,7 +65,7 @@ class Pill extends StatelessWidget {
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.10),
           border: Border.all(color: color.withValues(alpha: 0.35)),
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(4),
         ),
         child: Text(text, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600)),
       );
@@ -108,7 +111,7 @@ class LoadError extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.cloud_off_rounded, size: 40, color: AppColors.textMuted),
+            Icon(Icons.cloud_off_outlined, size: 40, color: AppColors.textMuted),
             const SizedBox(height: 10),
             Text(message, textAlign: TextAlign.center, style: TextStyle(color: AppColors.textSecondary)),
             const SizedBox(height: 12),
@@ -185,7 +188,7 @@ class TaskTimerText extends StatelessWidget {
     final running = task['isRunning'] == true;
     final color = over ? statusColor('Rejected') : running ? statusColor('In Progress') : AppColors.textSecondary;
     return Row(mainAxisSize: MainAxisSize.min, children: [
-      Icon(task['isLocked'] == true ? Icons.lock_rounded : Icons.timer_outlined, size: size + 2, color: color),
+      Icon(task['isLocked'] == true ? Icons.lock_outlined : Icons.timer_outlined, size: size + 2, color: color),
       const SizedBox(width: 3),
       Text('${fmtDuration(sec)}${est != null ? ' / ${est.toStringAsFixed(est % 1 == 0 ? 0 : 1)}h' : ''}${over ? '  over' : ''}',
           style: TextStyle(color: color, fontSize: size, fontWeight: running || over ? FontWeight.w700 : FontWeight.w500)),

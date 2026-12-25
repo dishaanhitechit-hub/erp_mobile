@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/pp_widgets.dart';
+import '../../widgets/edox.dart';
 import '../mis/mis_common.dart';
 
 /// Planning on mobile (same backend as the web app, /project-mgmt/planning):
@@ -30,7 +32,7 @@ double? parseQty(String s) {
 }
 
 Color planStateColor(String? s) => switch (s) {
-      'Completed' => Colors.green.shade700,
+      'Completed' => AppColors.success,
       'On track' => AppColors.accent,
       'Behind' => AppColors.accent3,
       _ => AppColors.textMuted,
@@ -49,11 +51,11 @@ class JobAchievementScreen extends StatelessWidget {
   Widget build(BuildContext context) => DefaultTabController(
         length: 2,
         child: Scaffold(
-          appBar: AppBar(
-            title: const Text('Job Achievement'),
-            bottom: const TabBar(tabs: [Tab(text: 'Daily entry'), Tab(text: 'Report')]),
-          ),
-          body: TabBarView(children: [_DayTab(canEdit: canEdit), const _ReportTab()]),
+          appBar: PPAppBar(title: 'Job Achievement', subtitle: ApiService.instance.currentProject?['projectName']?.toString()),
+          body: Column(children: [
+            const PPTabs(['Daily entry', 'Report']),
+            Expanded(child: TabBarView(children: [_DayTab(canEdit: canEdit), const _ReportTab()])),
+          ]),
         ),
       );
 }
@@ -196,24 +198,23 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
         color: AppColors.bgCard,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Row(children: [
+          child: SizedBox(width: double.infinity, child: Wrap(spacing: 8, runSpacing: 4, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
             OutlinedButton.icon(
               onPressed: _loading ? null : _pickDay,
-              icon: const Icon(Icons.event_rounded, size: 18),
+              icon: const Icon(Icons.event_outlined, size: 18),
               label: Text(DateFormat('EEE, d MMM yyyy').format(_day)),
             ),
-            const Spacer(),
             FilterChip(
               label: const Text('In plan today'),
               selected: _onlyToday,
               onSelected: (v) => setState(() => _onlyToday = v),
             ),
-          ]),
+          ])),
         ),
       ),
       Expanded(
         child: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const EdoxLoader()
             : _err != null
                 ? LoadError(_err!, onRetry: _load)
                 : RefreshIndicator(
@@ -232,7 +233,7 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
                             ),
                           ])
                         : ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
+                            padding: const EdgeInsets.fromLTRB(0, 8, 0, 96),
                             itemCount: shown.length,
                             itemBuilder: (_, i) => _row(shown[i]),
                           ),
@@ -249,7 +250,7 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
                 onPressed: _saving ? null : _save,
                 icon: _saving
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.save_rounded),
+                    : const Icon(Icons.save_outlined),
                 label: const Text('Save quantities'),
               ),
             ),
@@ -266,31 +267,31 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
     final doneTotal = ((r['doneBeforeToday'] as num?) ?? 0) + entries.fold<num>(0, (s, e) => s + ((e['qty'] as num?) ?? 0));
     final muted = TextStyle(color: AppColors.textSecondary, fontSize: 12);
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${r['itemName'] ?? key}', style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 4),
-          Text('Planned ${fmtQty(planned)} $unit · done ${fmtQty(doneTotal)}'
+          Text('Planned ${fmtQty(planned)} $unit, done ${fmtQty(doneTotal)}'
               '${planned > 0 ? ' (${(doneTotal * 100 / planned).toStringAsFixed(1)}%)' : ''}', style: muted),
-          Text('Month target ${fmtQty(r['monthTarget'])} · done ${fmtQty(r['doneThisMonth'])}'
-              '   Week target ${fmtQty(r['weekTarget'])} · done ${fmtQty(r['doneThisWeek'])}', style: muted),
+          Text('Month target ${fmtQty(r['monthTarget'])}, done ${fmtQty(r['doneThisMonth'])}'
+              '   Week target ${fmtQty(r['weekTarget'])}, done ${fmtQty(r['doneThisWeek'])}', style: muted),
           for (final e in entries)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Row(children: [
-                Icon(Icons.check_circle_rounded, size: 16, color: Colors.green.shade700),
+                Icon(Icons.check_circle, size: 16, color: AppColors.success),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text('${fmtQty(e['qty'])} $unit${e['location'] != null ? ' · ${e['location']}' : ''}'
-                      '${e['createdBy'] != null ? ' · ${e['createdBy']}' : ''}', style: const TextStyle(fontSize: 13)),
+                  child: Text('${fmtQty(e['qty'])} $unit${e['location'] != null ? ', ${e['location']}' : ''}'
+                      '${e['createdBy'] != null ? ', ${e['createdBy']}' : ''}', style: const TextStyle(fontSize: 13)),
                 ),
                 if (widget.canEdit)
                   IconButton(
                     tooltip: 'Delete entry',
                     visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.delete_outline_rounded, size: 20, color: AppColors.accent3),
+                    icon: Icon(Icons.delete_outline_outlined, size: 20, color: AppColors.accent3),
                     onPressed: () => _deleteEntry(e),
                   ),
               ]),
@@ -374,7 +375,7 @@ class _ReportTabState extends State<_ReportTab> with AutomaticKeepAliveClientMix
       _MonthBar(month: _month0, onPrev: () => _shift(-1), onNext: atLatest ? null : () => _shift(1)),
       Expanded(
         child: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const EdoxLoader()
             : _err != null
                 ? LoadError(_err!, onRetry: _load)
                 : RefreshIndicator(onRefresh: _load, child: _body()),
@@ -388,10 +389,10 @@ class _ReportTabState extends State<_ReportTab> with AutomaticKeepAliveClientMix
     final rupee = NumberFormat.compactCurrency(locale: 'en_IN', symbol: '₹');
     num v(String k) => (t[k] as num?) ?? 0;
     String pctOf(num a, num b) => b > 0 ? '${(a * 100 / b).toStringAsFixed(1)}%' : '—';
-    return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 24), children: [
+    return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
       Card(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           child: Wrap(spacing: 18, runSpacing: 10, children: [
             _stat('Done (value)', rupee.format(v('doneValue')), pctOf(v('doneValue'), v('plannedValue'))),
             _stat('Plan to date', rupee.format(v('planToDateValue')), null),
@@ -402,7 +403,7 @@ class _ReportTabState extends State<_ReportTab> with AutomaticKeepAliveClientMix
       ),
       if (_data?['monthlyNo'] == null)
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
           child: Text('No approved monthly plan for this month — month targets are blank.',
               style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
         ),
@@ -414,9 +415,9 @@ class _ReportTabState extends State<_ReportTab> with AutomaticKeepAliveClientMix
         ),
       for (final r in rows)
         Card(
-          margin: const EdgeInsets.only(top: 10),
+          margin: const EdgeInsets.only(top: 8),
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(child: Text('${r['itemName']}', style: const TextStyle(fontWeight: FontWeight.w600))),
@@ -426,10 +427,10 @@ class _ReportTabState extends State<_ReportTab> with AutomaticKeepAliveClientMix
               _bar(r['overallPct']),
               const SizedBox(height: 4),
               Text('Done ${fmtQty(r['doneQty'])} of ${fmtQty(r['plannedQty'])} ${r['unit'] ?? ''}'
-                  ' · plan to date ${fmtQty(r['planToDateQty'])}', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  ', plan to date ${fmtQty(r['planToDateQty'])}', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
               Text('Month ${fmtQty(r['monthDoneQty'])} / ${fmtQty(r['monthTargetQty'])}'
                   '${r['monthPct'] != null ? ' (${r['monthPct']}%)' : ''}'
-                  ' · ${fmtDate(r['plannedStart'])} → ${fmtDate(r['plannedFinish'])}',
+                  ', ${fmtDate(r['plannedStart'])} → ${fmtDate(r['plannedFinish'])}',
                   style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
             ]),
           ),
@@ -466,12 +467,12 @@ class _MonthBar extends StatelessWidget {
   Widget build(BuildContext context) => Material(
         color: AppColors.bgCard,
         child: Row(children: [
-          IconButton(onPressed: onPrev, icon: const Icon(Icons.chevron_left_rounded), tooltip: 'Previous month'),
+          IconButton(onPressed: onPrev, icon: const Icon(Icons.chevron_left_outlined), tooltip: 'Previous month'),
           Expanded(
             child: Text(DateFormat('MMMM yyyy').format(month),
                 textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
           ),
-          IconButton(onPressed: onNext, icon: const Icon(Icons.chevron_right_rounded), tooltip: 'Next month'),
+          IconButton(onPressed: onNext, icon: const Icon(Icons.chevron_right), tooltip: 'Next month'),
         ]),
       );
 }
@@ -479,6 +480,8 @@ class _MonthBar extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 //  MICRO PLANNING (view)
 // ─────────────────────────────────────────────────────────────────────────────
+Widget _note(Widget child) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: child);
+
 class MicroPlanScreen extends StatefulWidget {
   const MicroPlanScreen({super.key});
   @override
@@ -521,12 +524,12 @@ class _MicroPlanScreenState extends State<MicroPlanScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Micro Planning')),
+        appBar: PPAppBar(title: 'Micro Planning', subtitle: ApiService.instance.currentProject?['projectName']?.toString()),
         body: Column(children: [
           _MonthBar(month: _month0, onPrev: () => _shift(-1), onNext: () => _shift(1)),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const EdoxLoader()
                 : _err != null
                     ? LoadError(_err!, onRetry: _load)
                     : RefreshIndicator(onRefresh: _load, child: _body()),
@@ -547,22 +550,22 @@ class _MicroPlanScreenState extends State<MicroPlanScreen> {
         ),
       ]);
     }
-    return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 24), children: [
-      Text('Monthly plan ${_data?['monthlyNo'] ?? ''} · ${_data?['workflowStatus'] ?? ''}'
-          '${_data?['editable'] == true ? '' : ' (not the live plan)'}', style: muted),
-      Text('Week targets are set on the web.', style: muted),
+    return ListView(padding: const EdgeInsets.fromLTRB(0, 10, 0, 24), children: [
+      _note(Text('Monthly plan ${_data?['monthlyNo'] ?? ''}, ${_data?['workflowStatus'] ?? ''}'
+          '${_data?['editable'] == true ? '' : ' (not the live plan)'}', style: muted)),
+      _note(Text('Week targets are set on the web.', style: muted)),
       for (final w in (_data?['warnings'] as List? ?? []))
-        Padding(padding: const EdgeInsets.only(top: 6), child: Text('⚠ $w', style: TextStyle(fontSize: 12, color: AppColors.accent3))),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 0), child: Text('$w', style: TextStyle(fontSize: 12, color: AppColors.accent3))),
       if (items.isEmpty)
         Padding(padding: const EdgeInsets.all(32), child: Text('No activities in this plan.', textAlign: TextAlign.center, style: muted)),
       for (final it in items)
         Card(
-          margin: const EdgeInsets.only(top: 10),
+          margin: const EdgeInsets.only(top: 8),
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${it['itemName']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text('Month target ${fmtQty(it['monthTarget'])} ${it['unit'] ?? ''} · weeks ${fmtQty(it['weekTotal'])}', style: muted),
+              Text('Month target ${fmtQty(it['monthTarget'])} ${it['unit'] ?? ''}, weeks ${fmtQty(it['weekTotal'])}', style: muted),
               const SizedBox(height: 6),
               for (final w in (it['weeks'] as List? ?? []).cast<Map>())
                 if (w['targetQty'] != null || ((w['achievedQty'] as num?) ?? 0) > 0)
@@ -573,12 +576,12 @@ class _MicroPlanScreenState extends State<MicroPlanScreen> {
                           style: const TextStyle(fontSize: 13))),
                       Expanded(
                         child: Text('${fmtQty(w['achievedQty'])} / ${fmtQty(w['targetQty'])}'
-                            '${w['responsibleName'] != null ? ' · ${w['responsibleName']}' : ''}'
-                            '${w['location'] != null ? ' · ${w['location']}' : ''}',
+                            '${w['responsibleName'] != null ? ', ${w['responsibleName']}' : ''}'
+                            '${w['location'] != null ? ', ${w['location']}' : ''}',
                             style: TextStyle(
                                 fontSize: 13,
                                 color: w['targetQty'] != null && ((w['achievedQty'] as num?) ?? 0) >= (w['targetQty'] as num)
-                                    ? Colors.green.shade700
+                                    ? AppColors.success
                                     : AppColors.textPrimary)),
                       ),
                     ]),

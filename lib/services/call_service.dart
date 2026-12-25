@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'api_service.dart';
 import 'comm_api.dart';
+import 'push_service.dart';
 import '../screens/comm/call_screen.dart';
 
 /// Lets the ringing / in-call screens show over the lock screen (and wake the
@@ -45,6 +46,15 @@ class CallService {
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 3), (_) => checkIncoming());
     checkIncoming();
+  }
+
+  /// Minimised: a call still rings, but the phone is asked less often, and not
+  /// at all when pushes do it.
+  void setForeground(bool front) {
+    if (_timer == null && !front) return;
+    _timer?.cancel();
+    if (front) return start();
+    _timer = PushService.active ? null : Timer.periodic(const Duration(seconds: 10), (_) => checkIncoming());
   }
 
   void stop() {
@@ -112,7 +122,7 @@ class CallService {
   static final _ringChannel = AndroidNotificationDetails(
     'erp_calls',
     'Incoming calls',
-    channelDescription: 'Voice and video calls from PRAX ERP',
+    channelDescription: 'Voice and video calls from Edox',
     importance: Importance.max,
     priority: Priority.max,
     category: AndroidNotificationCategory.call,

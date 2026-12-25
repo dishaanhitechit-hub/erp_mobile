@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../config/api.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/pp_widgets.dart';
 
 class ConsentScreen extends StatefulWidget {
   const ConsentScreen({super.key});
@@ -52,7 +52,9 @@ class _ConsentScreenState extends State<ConsentScreen> {
   void _onScroll() {
     final max = _scrollCtrl.position.maxScrollExtent;
     if (max <= 0) return;
-    setState(() => _progress = (_scrollCtrl.offset / max).clamp(0.0, 1.0));
+    final p = (_scrollCtrl.offset / max).clamp(0.0, 1.0);
+    // redraw per percent, not per pixel scrolled
+    if ((p * 100).round() != (_progress * 100).round()) setState(() => _progress = p);
   }
 
   @override
@@ -93,8 +95,9 @@ class _ConsentScreenState extends State<ConsentScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.bg,
+      backgroundColor: AppColors.bgCard,
       body: SafeArea(
+        top: false,
         child: Column(
           children: [
             _buildHeader(),
@@ -220,31 +223,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  Widget _buildHeader() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      decoration: BoxDecoration(color: AppColors.bgCard, boxShadow: [
-        BoxShadow(color: AppColors.accentDark.withValues(alpha: 0.08), blurRadius: 8, offset: const Offset(0, 2)),
-      ]),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Dishaan Hi-tech (India) Pvt. Ltd.',
-                    style: GoogleFonts.playfairDisplay(
-                        color: AppColors.accent, fontSize: 15, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 2),
-                Text('Employee Terms & Conditions and Data Privacy Agreement',
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildHeader() => const PPAppBar(title: 'Terms and data privacy', subtitle: 'Dishaan Hi-tech (India) Pvt. Ltd.');
 
   Widget _buildProgressBar() {
     final remaining = 6 - _ackedCount;
@@ -267,7 +246,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
               Text('Reading progress: ${(_progress * 100).toInt()}%',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
               Text(
-                remaining > 0 ? '$remaining acknowledgement${remaining == 1 ? '' : 's'} remaining' : 'All acknowledged ✓',
+                remaining > 0 ? '$remaining acknowledgement${remaining == 1 ? '' : 's'} remaining' : 'All acknowledged',
                 style: TextStyle(
                     color: remaining > 0 ? AppColors.accent4 : AppColors.accent2,
                     fontSize: 11,
@@ -287,7 +266,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Employee Terms & Conditions\n& Data Privacy Agreement',
-              style: GoogleFonts.playfairDisplay(
+              style: TextStyle(
                   color: AppColors.textPrimary, fontSize: 20, fontWeight: FontWeight.w800, height: 1.3)),
           const SizedBox(height: 10),
           _infoRow(Icons.verified_outlined, 'Version 1.0'),
@@ -298,7 +277,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: AppColors.accent.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(6),
               border: Border.all(color: AppColors.accent.withValues(alpha: 0.2)),
             ),
             child: Text(
@@ -329,7 +308,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(title,
-              style: GoogleFonts.playfairDisplay(
+              style: TextStyle(
                   color: AppColors.accent, fontSize: 15, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           Text(body, style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.6)),
@@ -344,15 +323,13 @@ class _ConsentScreenState extends State<ConsentScreen> {
     required bool value,
     ValueChanged<bool?>? onChanged,
   }) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(
-        color: value ? AppColors.accent2.withValues(alpha: 0.08) : AppColors.inputFill,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: value ? AppColors.accent2.withValues(alpha: 0.5) : AppColors.textMuted.withValues(alpha: 0.3),
-          width: 1.2,
-        ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Material(
+      color: AppColors.inputFill,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(6),
+        side: BorderSide(color: value ? AppColors.accent2 : AppColors.divider, width: 1.2),
       ),
       child: CheckboxListTile(
         value: value,
@@ -362,8 +339,8 @@ class _ConsentScreenState extends State<ConsentScreen> {
         controlAffinity: ListTileControlAffinity.leading,
         activeColor: AppColors.accent2,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      )),
     );
   }
 
@@ -413,9 +390,9 @@ class _ConsentScreenState extends State<ConsentScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Icon(Icons.gavel_rounded, color: AppColors.accent, size: 20),
+            Icon(Icons.gavel, color: AppColors.accent, size: 20),
             const SizedBox(width: 10),
-            Text('Final Agreement', style: GoogleFonts.playfairDisplay(
+            Text('Final Agreement', style: TextStyle(
                 color: AppColors.accent, fontSize: 16, fontWeight: FontWeight.w700)),
           ]),
           const SizedBox(height: 14),
@@ -429,11 +406,11 @@ class _ConsentScreenState extends State<ConsentScreen> {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: AppColors.accent3.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: AppColors.accent3.withValues(alpha: 0.3)),
               ),
               child: Row(children: [
-                Icon(Icons.error_outline_rounded, color: AppColors.accent3, size: 16),
+                Icon(Icons.error_outline, color: AppColors.accent3, size: 16),
                 const SizedBox(width: 8),
                 Expanded(child: Text(_error!, style: TextStyle(color: AppColors.accent3, fontSize: 12))),
               ]),
@@ -445,11 +422,11 @@ class _ConsentScreenState extends State<ConsentScreen> {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: AppColors.accent4.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: AppColors.accent4.withValues(alpha: 0.3)),
               ),
               child: Row(children: [
-                Icon(Icons.info_outline_rounded, color: AppColors.accent4, size: 16),
+                Icon(Icons.info_outline, color: AppColors.accent4, size: 16),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -472,82 +449,20 @@ class _ConsentScreenState extends State<ConsentScreen> {
     );
   }
 
-  Widget _buildBottomBar() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-      decoration: BoxDecoration(
-        color: AppColors.bgCard,
-        boxShadow: [BoxShadow(color: AppColors.accentDark.withValues(alpha: 0.1), blurRadius: 12, offset: const Offset(0, -3))],
-      ),
-      child: _SubmitButton(
-        enabled: _canSubmit,
-        loading: _submitting,
-        onTap: _canSubmit ? _submit : null,
-      ),
-    );
-  }
-}
-
-class _SubmitButton extends StatelessWidget {
-  final bool enabled;
-  final bool loading;
-  final VoidCallback? onTap;
-  const _SubmitButton({required this.enabled, required this.loading, this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    const radius = 14.0;
-    return Opacity(
-      opacity: enabled ? 1.0 : 0.55,
-      child: Container(
-        height: 54,
-        width: double.infinity,
-        decoration: AppTheme.glossyBrown(radius: radius).copyWith(
-          boxShadow: enabled
-              ? [BoxShadow(color: AppColors.accentDark.withValues(alpha: 0.3), blurRadius: 14, offset: const Offset(0, 6))]
-              : const [],
-        ),
-        child: Stack(
-          children: [
-            if (enabled) Positioned(
-              top: 1, left: 1, right: 1, height: 26,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(radius - 1)),
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                    colors: [Colors.white.withValues(alpha: 0.3), Colors.white.withValues(alpha: 0.02)],
-                  ),
-                ),
-              ),
+  Widget _buildBottomBar() => DecoratedBox(
+        decoration: BoxDecoration(color: AppColors.bgCard, border: Border(top: BorderSide(color: AppColors.divider))),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: SizedBox(
+            height: 50,
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: _canSubmit ? _submit : null,
+              child: _submitting
+                  ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: AppColors.onAccent))
+                  : Text(_canSubmit ? 'Agree and continue' : 'Tick every acknowledgement to continue'),
             ),
-            Positioned.fill(
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(radius),
-                  onTap: onTap,
-                  child: Center(
-                    child: loading
-                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Color(0xFFFFF4E6)))
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.check_circle_outline_rounded, color: Color(0xFFFFF4E6), size: 20),
-                              const SizedBox(width: 8),
-                              Text(
-                                enabled ? 'Agree & Continue' : 'Complete All Acknowledgements',
-                                style: const TextStyle(color: Color(0xFFFFF4E6), fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: 0.5),
-                              ),
-                            ],
-                          ),
-                  ),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
-    );
-  }
+      );
 }

@@ -9,12 +9,11 @@ import '../../services/mesh_call.dart';
 import '../../theme/app_theme.dart';
 import 'people_picker.dart';
 
-const _bgTop = Color(0xFF3B2416);
-const _bgBottom = Color(0xFF1C110A);
-
-BoxDecoration get _callBg => const BoxDecoration(
-      gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [_bgTop, _bgBottom]),
-    );
+/// Calls are always on the dark navy, in light and dark mode.
+const _bg = Color(0xFF0E2A4D);
+const _callBg = BoxDecoration(color: _bg);
+const _endRed = Color(0xFFD63A3A);
+const _acceptGreen = Color(0xFF1F9254);
 
 // ── Incoming (ringing) ──────────────────────────────────────────────────────
 
@@ -108,15 +107,15 @@ class _IncomingCallScreenState extends State<IncomingCallScreen> {
             Text(from, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Text(
-              '${_video ? 'Video' : 'Voice'} call${others > 0 ? ' • with $others other${others > 1 ? 's' : ''}' : ''}',
+              '${_video ? 'Video' : 'Voice'} call${others > 0 ? ', with $others other${others > 1 ? 's' : ''}' : ''}',
               style: const TextStyle(color: Colors.white70, fontSize: 15),
             ),
             const Spacer(flex: 2),
             Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-              _RoundAction(icon: Icons.call_end_rounded, color: Colors.red, label: 'Decline', onTap: _busy ? null : _decline),
+              _RoundAction(icon: Icons.call_end, color: _endRed, label: 'Decline', onTap: _busy ? null : _decline),
               _RoundAction(
-                icon: _video ? Icons.videocam_rounded : Icons.call_rounded,
-                color: Colors.green,
+                icon: _video ? Icons.videocam_outlined : Icons.call_outlined,
+                color: _acceptGreen,
                 label: 'Accept',
                 onTap: _busy ? null : _accept,
               ),
@@ -245,7 +244,7 @@ class _CallScreenState extends State<CallScreen> {
             actions: [
               TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Stay')),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
                 onPressed: () => Navigator.pop(d, true),
                 child: const Text('Leave'),
               ),
@@ -255,7 +254,7 @@ class _CallScreenState extends State<CallScreen> {
         if (leave == true) _hangUp();
       },
       child: Scaffold(
-        backgroundColor: _bgBottom,
+        backgroundColor: _bg,
         body: Container(
           decoration: _callBg,
           child: SafeArea(
@@ -289,7 +288,7 @@ class _CallScreenState extends State<CallScreen> {
       return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
         _BigAvatar(name: p?.name ?? '?', pulse: p == null || p.state != 'connected'),
         if (p != null && !p.mic && p.state == 'connected')
-          const Padding(padding: EdgeInsets.only(top: 14), child: Icon(Icons.mic_off_rounded, color: Colors.white54)),
+          const Padding(padding: EdgeInsets.only(top: 14), child: Icon(Icons.mic_off, color: Colors.white54)),
       ]);
     }
     return GridView.count(
@@ -313,7 +312,7 @@ class _CallScreenState extends State<CallScreen> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(8),
               child: p != null ? _PeerTile(peer: p, big: true) : const SizedBox(),
             ),
           ),
@@ -324,7 +323,7 @@ class _CallScreenState extends State<CallScreen> {
             bottom: 12,
             width: 110,
             height: 160,
-            child: ClipRRect(borderRadius: BorderRadius.circular(14), child: local),
+            child: ClipRRect(borderRadius: BorderRadius.circular(8), child: local),
           ),
       ]);
     }
@@ -335,8 +334,8 @@ class _CallScreenState extends State<CallScreen> {
       crossAxisSpacing: 8,
       childAspectRatio: 0.75,
       children: [
-        for (final p in peers) ClipRRect(borderRadius: BorderRadius.circular(14), child: _PeerTile(peer: p)),
-        if (local != null) ClipRRect(borderRadius: BorderRadius.circular(14), child: local),
+        for (final p in peers) ClipRRect(borderRadius: BorderRadius.circular(8), child: _PeerTile(peer: p)),
+        if (local != null) ClipRRect(borderRadius: BorderRadius.circular(8), child: local),
       ],
     );
   }
@@ -348,30 +347,30 @@ class _CallScreenState extends State<CallScreen> {
       child: Column(children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
           _CtrlButton(
-            icon: _call.micOn ? Icons.mic_rounded : Icons.mic_off_rounded,
+            icon: _call.micOn ? Icons.mic : Icons.mic_off,
             label: _call.micOn ? 'Mute' : 'Unmute',
             active: !_call.micOn,
             onTap: ended ? null : _call.toggleMic,
           ),
           _CtrlButton(
-            icon: _call.speakerOn ? Icons.volume_up_rounded : Icons.hearing_rounded,
+            icon: _call.speakerOn ? Icons.volume_up_outlined : Icons.hearing_outlined,
             label: _call.speakerOn ? 'Speaker' : 'Earpiece',
             active: _call.speakerOn,
             onTap: ended ? null : _call.toggleSpeaker,
           ),
           if (_call.hasLocalVideo)
             _CtrlButton(
-              icon: _call.camOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
+              icon: _call.camOn ? Icons.videocam_outlined : Icons.videocam_off_outlined,
               label: _call.camOn ? 'Camera' : 'Camera off',
               active: !_call.camOn,
               onTap: ended ? null : _call.toggleCam,
             ),
           if (_call.hasLocalVideo && _call.camOn)
-            _CtrlButton(icon: Icons.cameraswitch_rounded, label: 'Flip', onTap: ended ? null : _call.switchCamera),
-          _CtrlButton(icon: Icons.person_add_alt_1_rounded, label: 'Add', onTap: ended ? null : _addPeople),
+            _CtrlButton(icon: Icons.cameraswitch_outlined, label: 'Flip', onTap: ended ? null : _call.switchCamera),
+          _CtrlButton(icon: Icons.person_add_alt_1_outlined, label: 'Add', onTap: ended ? null : _addPeople),
         ]),
         const SizedBox(height: 22),
-        _RoundAction(icon: Icons.call_end_rounded, color: Colors.red, onTap: ended ? null : _hangUp),
+        _RoundAction(icon: Icons.call_end, color: _endRed, onTap: ended ? null : _hangUp),
       ]),
     );
   }
@@ -418,11 +417,11 @@ class _PeerTile extends StatelessWidget {
             bottom: 8,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(10)),
+              decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(4)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (!peer.mic && peer.state == 'connected')
                   const Padding(
-                      padding: EdgeInsets.only(right: 4), child: Icon(Icons.mic_off_rounded, size: 13, color: Colors.white)),
+                      padding: EdgeInsets.only(right: 4), child: Icon(Icons.mic_off, size: 13, color: Colors.white)),
                 Text(peer.showVideo ? peer.name : (peer.state == 'connected' ? 'Connected' : label),
                     style: const TextStyle(color: Colors.white, fontSize: 11.5)),
               ]),
@@ -480,7 +479,7 @@ class _BigAvatarState extends State<_BigAvatar> with SingleTickerProviderStateMi
               height: s * (1 + 0.45 * _anim.value),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: AppColors.accent.withValues(alpha: 0.35 * (1 - _anim.value)),
+                color: const Color(0xFF5B8FCB).withValues(alpha: 0.35 * (1 - _anim.value)),
               ),
             ),
           child!,
@@ -489,11 +488,8 @@ class _BigAvatarState extends State<_BigAvatar> with SingleTickerProviderStateMi
           width: s,
           height: s,
           alignment: Alignment.center,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(colors: [Color(0xFFC08552), Color(0xFF8C5A3C)]),
-          ),
-          child: Text(initial, style: TextStyle(color: Colors.white, fontSize: s * 0.42, fontWeight: FontWeight.w800)),
+          decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF2F6FB8)),
+          child: Text(initial, style: TextStyle(color: Colors.white, fontSize: s * 0.42, fontWeight: FontWeight.w600)),
         ),
       ),
     );
@@ -517,7 +513,7 @@ class _CtrlButton extends StatelessWidget {
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Icon(icon, color: active ? _bgTop : Colors.white, size: 24),
+              child: Icon(icon, color: active ? _bg : Colors.white, size: 24),
             ),
           ),
         ),
@@ -538,7 +534,6 @@ class _RoundAction extends StatelessWidget {
         Material(
           color: onTap == null ? color.withValues(alpha: 0.4) : color,
           shape: const CircleBorder(),
-          elevation: 4,
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: onTap,

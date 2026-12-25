@@ -121,10 +121,10 @@ class MeshCall extends ChangeNotifier {
       if (isVideo) {
         try {
           _local = await navigator.mediaDevices.getUserMedia({'audio': true, 'video': false});
-          mediaError = 'Camera unavailable — joined with audio only. Allow Camera for PRAX ERP in phone Settings → Apps.';
+          mediaError = 'Camera unavailable — joined with audio only. Allow Camera for Edox in phone Settings → Apps.';
         } catch (_) {}
       }
-      mediaError ??= 'Microphone blocked. Allow Microphone (and Camera) for PRAX ERP in phone Settings → Apps.';
+      mediaError ??= 'Microphone blocked. Allow Microphone (and Camera) for Edox in phone Settings → Apps.';
     }
     if (_disposed) {
       await _stopLocal();

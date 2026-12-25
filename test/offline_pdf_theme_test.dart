@@ -60,12 +60,57 @@ void main() {
   });
 
   test('themes switch the colours the screens read', () {
-    expect(AppThemes.all.length, 4);
-    AppColors.palette = AppThemes.midnight;
-    expect(AppColors.bg, AppThemes.midnight.bg);
+    AppColors.palette = AppThemes.dark;
+    expect(AppColors.bg, AppThemes.dark.bg);
     expect(AppTheme.theme.brightness, Brightness.dark);
-    AppColors.palette = AppThemes.classic;
+    AppColors.palette = AppThemes.light;
     expect(AppTheme.theme.brightness, Brightness.light);
-    expect(AppThemes.byId('nope').id, 'classic');
+    // every theme name of older versions still exists
+    for (final id in ['classic', 'ocean', 'forest', 'midnight']) {
+      expect(AppThemes.byId(id).id, id);
+    }
+  });
+
+  test('every preset is readable (WCAG AA, 4.5 to 1)', () {
+    double ratio(Color a, Color b) {
+      final x = a.computeLuminance() + 0.05, y = b.computeLuminance() + 0.05;
+      return x > y ? x / y : y / x;
+    }
+    final low = <String>[];
+    for (final p in AppThemes.all) {
+      AppColors.palette = p;
+      void check(String what, Color text, Color on) {
+        if (ratio(text, on) < 4.5) low.add('${p.id} $what ${ratio(text, on).toStringAsFixed(2)}');
+      }
+      for (final (n, on) in [('card', p.bgCard), ('band', p.bg), ('field', p.inputFill)]) {
+        check('text on $n', p.textPrimary, on);
+        check('second on $n', p.textSecondary, on);
+        check('muted on $n', p.textMuted, on);
+      }
+      check('accent', p.accent, p.bgCard);
+      check('good', p.accent2, p.bgCard);
+      check('problem', p.accent3, p.bgCard);
+      check('attention', p.accent4, p.bgCard);
+      check('button', AppColors.onAccent, p.accent);
+      check('header', Colors.white, p.header);
+    }
+    AppColors.palette = AppThemes.light;
+    expect(low, isEmpty);
+  });
+
+  test('a theme saved by an older version is kept, and the mode follows', () async {
+    final t = ThemeController.instance;
+    SharedPreferences.setMockInitialValues({'theme': 'forest'});
+    await t.load();
+    expect((t.value.id, t.choice), ('forest', ThemeChoice.light));
+    await t.set(AppThemes.black);
+    expect((t.value.id, t.choice, t.lightPreset.id), ('black', ThemeChoice.dark, 'forest'));
+    await t.setChoice(ThemeChoice.light);
+    expect(t.value.id, 'forest');
+    await t.load(); // reads back what was saved
+    expect((t.value.id, t.darkPreset.id), ('forest', 'black'));
+    SharedPreferences.setMockInitialValues({});
+    await t.load();
+    expect(t.value.id, 'light');
   });
 }

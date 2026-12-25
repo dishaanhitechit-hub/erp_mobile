@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../services/comm_api.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/highlight.dart';
 import '../../widgets/pp_widgets.dart';
 
 /// Bottom sheet to pick a colleague from the ERP directory.
@@ -10,7 +12,7 @@ Future<Map<String, dynamic>?> pickPerson(BuildContext context, {String title = '
     context: context,
     isScrollControlled: true,
     backgroundColor: AppColors.bg,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
     builder: (_) => _PeopleSheet(title: title),
   );
 }
@@ -23,7 +25,7 @@ Future<List<Map<String, dynamic>>?> pickPeople(BuildContext context,
     context: context,
     isScrollControlled: true,
     backgroundColor: AppColors.bg,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
     builder: (_) => _PeopleSheet(title: title, multi: true, exclude: exclude, action: action),
   );
 }
@@ -43,6 +45,7 @@ class _PeopleSheetState extends State<_PeopleSheet> {
   bool _loading = true;
   String? _error;
   Timer? _debounce;
+  String _q = '';
   final _picked = <int, Map<String, dynamic>>{};
 
   @override
@@ -82,10 +85,9 @@ class _PeopleSheetState extends State<_PeopleSheet> {
       maxChildSize: 0.95,
       builder: (_, scroll) => Column(
         children: [
-          const SizedBox(height: 10),
-          Container(width: 40, height: 4, decoration: BoxDecoration(color: AppColors.textMuted, borderRadius: BorderRadius.circular(2))),
+          const SheetHandle(),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Row(children: [
               Expanded(
                 child: Text(widget.title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
@@ -118,30 +120,24 @@ class _PeopleSheetState extends State<_PeopleSheet> {
             ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: TextField(
+            child: SearchField(
+              hint: 'Search name or employee code',
               onChanged: (v) {
+                _q = v;
                 _debounce?.cancel();
                 _debounce = Timer(const Duration(milliseconds: 350), () => _load(v.trim()));
               },
-              decoration: InputDecoration(
-                hintText: 'Search name or employee code',
-                prefixIcon: const Icon(Icons.search_rounded),
-                filled: true,
-                fillColor: AppColors.bgCard,
-                isDense: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide.none),
-              ),
             ),
           ),
           const SizedBox(height: 8),
           Expanded(
             child: _loading
-                ? Center(child: CircularProgressIndicator(color: AppColors.accent))
+                ? const SkeletonRows(rows: 10, rowHeight: 72)
                 : _error != null
-                    ? EmptyState(icon: Icons.cloud_off_rounded, title: 'Could not load people', message: _error)
+                    ? EmptyState(icon: Icons.cloud_off_outlined, title: 'Could not load people', message: _error)
                     : _people.isEmpty
-                        ? const EmptyState(icon: Icons.person_search_rounded, title: 'No one found')
-                        : ListView.builder(
+                        ? const EmptyState(icon: Icons.person_search_outlined, title: 'No one found')
+                        : SearchScope(words: SearchScope.split(_q), child: ListView.builder(
                             controller: scroll,
                             itemCount: _people.length,
                             itemBuilder: (_, i) {
@@ -156,16 +152,16 @@ class _PeopleSheetState extends State<_PeopleSheet> {
                                   setState(() => sel ? _picked.remove(id) : _picked[id] = p);
                                 },
                                 trailing: widget.multi
-                                    ? Icon(sel ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                                    ? Icon(sel ? Icons.check_circle : Icons.radio_button_unchecked_outlined,
                                         color: sel ? AppColors.accent : AppColors.textMuted)
                                     : null,
                                 leading: PersonAvatar(name: name, online: online, colorIndex: i),
-                                title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                subtitle: Text('${p['empCode'] ?? ''}${online ? ' • online' : ''}',
+                                title: HText(name, style: AppText.title),
+                                subtitle: Text('${p['empCode'] ?? ''}${online ? ', online' : ''}',
                                     style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
                               );
                             },
-                          ),
+                          )),
           ),
         ],
       ),
@@ -192,7 +188,7 @@ class PersonAvatar extends StatelessWidget {
         child: icon != null
             ? Icon(icon, color: c, size: radius)
             : Text(name.isNotEmpty ? name[0].toUpperCase() : '?',
-                style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: radius * 0.8)),
+                style: TextStyle(color: c, fontWeight: FontWeight.w700, fontSize: radius * 0.8)),
       ),
       if (online)
         Positioned(
@@ -200,7 +196,7 @@ class PersonAvatar extends StatelessWidget {
           bottom: 0,
           child: Container(
             width: 12, height: 12,
-            decoration: BoxDecoration(color: Colors.green, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+            decoration: BoxDecoration(color: AppColors.success, shape: BoxShape.circle, border: Border.all(color: AppColors.bgCard, width: 2)),
           ),
         ),
     ]);

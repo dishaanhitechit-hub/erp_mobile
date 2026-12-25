@@ -25,4 +25,58 @@ void main() {
     expect(mods.map((m) => m.key).toSet().length, mods.length);
     expect(mods.any((m) => m.canEdit), isFalse);
   });
+
+  test('every list and tab says where its data is', () {
+    // modules without any of it are the "Coming soon" ones
+    final leaves = [for (final s in allSections) for (final m in s.modules) if (m.available) ...(m.views.isEmpty ? [m] : m.views)];
+    expect(leaves.map((m) => m.key).toSet().length, leaves.length);
+    for (final m in leaves) {
+      if (m.kind == ModuleKind.native) continue;
+      expect(m.endpoint, startsWith('/'), reason: m.key);
+      expect(m.detail ?? '/', isNot(endsWith('//')), reason: m.key);
+    }
+  });
+
+  test('sale bill lists ask for the modes the server knows', () {
+    expect(moduleByKey('sale_claim_bill')!.params, {'mode': 'sale_claim_bill'});
+    expect(moduleByKey('sale_certified_bill')!.params, {'mode': 'sale_certified_bill'});
+    expect(moduleByKey('payment_request')!.endpoint, '/billing/payment-request/list');
+  });
+
+  test('reads both date styles the server sends, without a time-zone shift', () {
+    expect(RecordUtils.parseDate('Wed, 01 Jul 2026 00:00:00 GMT'), DateTime(2026, 7, 1));
+    expect(RecordUtils.format('indentDate', 'Wed, 01 Jul 2026 00:00:00 GMT'), '01 Jul 2026');
+    expect(RecordUtils.format('nextServiceDue', '2026-07-01'), '01 Jul 2026');
+  });
+
+  test('money, counts and percentages', () {
+    expect(RecordUtils.figure('totalAmount', 1250000.5), '₹12,50,000.50');
+    expect(RecordUtils.figure('overdue', 3), '3');
+    expect(RecordUtils.figure('totalTasks', 1), '1');
+    expect(RecordUtils.figure('due', 46588.14), '₹46,588.14');
+    expect(RecordUtils.figure('onTimePercent', 80), '80%');
+    expect(RecordUtils.figure('receivedQty', 12.5), '12.5');
+  });
+
+  test('server codes read as words; document numbers stay as they are', () {
+    expect(RecordUtils.plain('WRITE_OFF'), 'Write off');
+    expect(RecordUtils.plain('Pending_L1'), 'Pending L1');
+    expect(RecordUtils.plain('DHT-101'), 'DHT-101');
+    expect(RecordUtils.plain('GST'), 'GST');
+    expect(RecordUtils.format('clientName', 'KMDA'), 'KMDA');
+    expect(RecordUtils.format('disposalType', 'WRITE_OFF'), 'Write off');
+  });
+
+  test('a list row shows the fields its module names', () {
+    final r = RowInfo({
+      'brrNo': 'BRR-1', 'id': 4, 'netPayable': 10.0, 'partyName': 'Konark', 'prDate': '2026-07-01', 'prNo': 'PR-9',
+      'requestedAmount': 500.0, 'sourceNo': 'BRR-1', 'workflowStatus': 'Pending_L2',
+    }, moduleByKey('payment_request')!);
+    expect(r.title, 'PR-9'); // not brrNo, which comes first in the answer
+    expect(r.subtitle, 'Konark');
+    expect(r.amount, '₹500.00');
+    expect(r.status, 'Pending L2');
+    expect(r.meta, '01 Jul 2026, BRR-1');
+    expect(r.haystack, contains('konark'));
+  });
 }

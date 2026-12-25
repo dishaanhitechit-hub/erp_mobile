@@ -4,6 +4,7 @@ import '../../services/api_service.dart';
 import '../../services/mis_api.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/pp_widgets.dart';
+import '../../widgets/edox.dart';
 import 'mis_common.dart';
 
 /// Sprint taskboard on the phone (MIS → Boards, same data as the web Taskboard).
@@ -113,11 +114,11 @@ class _SprintBoardScreenState extends State<SprintBoardScreen> {
     final s = _sprint;
     return Scaffold(
       backgroundColor: AppColors.bg,
-      appBar: PPAppBar(title: 'Sprint Board', subtitle: s == null ? 'All my projects' : '${s['name']} · ${s['status']}'),
+      appBar: PPAppBar(title: 'Sprint Board', subtitle: s == null ? 'All my projects' : '${s['name']}, ${s['status']}'),
       body: _error != null
           ? LoadError(_error!, onRetry: _load)
           : _loading && _sprints.isEmpty
-              ? const Center(child: CircularProgressIndicator())
+              ? const EdoxLoader()
               : s == null
                   ? EmptyState(
                       icon: Icons.view_kanban_outlined,
@@ -133,14 +134,14 @@ class _SprintBoardScreenState extends State<SprintBoardScreen> {
     final lanes = buildLanes(_rows, sid, ownerId: _mine ? _me : null);
     final all = [for (final l in lanes) ...l.$2];
     final done = all.where((t) => t['state'] == 'Done').length;
-    return ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 24), children: [
-      Row(children: [
+    return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Row(children: [
         if (_sprints.length > 1)
           Expanded(
             child: DropdownButton<int>(
               isExpanded: true,
               value: sid,
-              items: [for (final x in _sprints) DropdownMenuItem(value: (x['id'] as num).toInt(), child: Text('${x['name']} · ${x['status']}', overflow: TextOverflow.ellipsis))],
+              items: [for (final x in _sprints) DropdownMenuItem(value: (x['id'] as num).toInt(), child: Text('${x['name']}, ${x['status']}', overflow: TextOverflow.ellipsis))],
               onChanged: (v) {
                 setState(() => _sprint = _sprints.firstWhere((x) => x['id'] == v));
                 _load();
@@ -151,10 +152,10 @@ class _SprintBoardScreenState extends State<SprintBoardScreen> {
           const Spacer(),
         const SizedBox(width: 8),
         FilterChip(label: const Text('Mine only'), selected: _mine, onSelected: (v) => setState(() => _mine = v)),
-      ]),
+      ])),
       Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Text('${hrs(remainingOf(all))} left · $done of ${all.length} task(s) done${_mine ? ' (mine)' : ''}',
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+        child: Text('${hrs(remainingOf(all))} left, $done of ${all.length} task(s) done${_mine ? ' (mine)' : ''}',
             style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
       ),
       if (lanes.isEmpty)
@@ -169,9 +170,9 @@ class _SprintBoardScreenState extends State<SprintBoardScreen> {
 
   Widget _lane(Map<String, dynamic>? p, List<Map<String, dynamic>> tasks) {
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (p != null) ...[
             Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -201,14 +202,12 @@ class _SprintBoardScreenState extends State<SprintBoardScreen> {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(children: [
-            Container(width: 3, height: 30, color: statusColor('${t['state']}')),
-            const SizedBox(width: 8),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('${t['title']}', maxLines: 2, overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: AppColors.textPrimary, fontSize: 13,
                         decoration: t['state'] == 'Done' ? TextDecoration.lineThrough : null)),
-                Text('${t['taskCode']} · ${t['ownerName'] ?? ''}', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                Text('${t['taskCode']}, ${t['ownerName'] ?? ''}', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
               ]),
             ),
             if (t['isRunning'] == true) Icon(Icons.timer_outlined, size: 15, color: statusColor('In Progress')),

@@ -83,7 +83,7 @@ class _SiteCameraScreenState extends State<SiteCameraScreen> with WidgetsBinding
       });
     } on CameraException catch (e) {
       setState(() => _camError = e.code == 'CameraAccessDenied' || e.code == 'CameraAccessDeniedWithoutPrompt'
-          ? 'Camera permission is off. Allow it in Settings › Apps › PRAX ERP › Permissions.'
+          ? 'Camera permission is off. Allow it in Settings › Apps › Edox › Permissions.'
           : 'Camera could not start (${e.description ?? e.code}).');
     }
   }
@@ -263,7 +263,7 @@ class _SiteCameraScreenState extends State<SiteCameraScreen> with WidgetsBinding
               color: Colors.black45,
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
               child: Row(children: [
-                IconButton(icon: const Icon(Icons.close_rounded, color: Colors.white), onPressed: () => Navigator.pop(context, _taken)),
+                IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(context, _taken)),
                 Expanded(
                   child: GestureDetector(
                     onTap: _editDetails,
@@ -278,7 +278,7 @@ class _SiteCameraScreenState extends State<SiteCameraScreen> with WidgetsBinding
                     ]),
                   ),
                 ),
-                IconButton(icon: const Icon(Icons.edit_location_alt_rounded, color: Colors.white), onPressed: _editDetails),
+                IconButton(icon: const Icon(Icons.edit_location_alt_outlined, color: Colors.white), onPressed: _editDetails),
               ]),
             ),
           ),

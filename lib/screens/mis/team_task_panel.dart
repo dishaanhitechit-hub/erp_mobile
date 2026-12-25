@@ -34,18 +34,14 @@ class TeamTaskPanel extends StatelessWidget {
     final api = MisApi.instance;
 
     return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: teamColor.withValues(alpha: 0.05),
-        border: Border.all(color: teamColor.withValues(alpha: 0.3)),
-        borderRadius: BorderRadius.circular(14),
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      color: AppColors.bgCard,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.groups_rounded, size: 18, color: teamColor),
+          const Icon(Icons.groups_outlined, size: 18, color: teamColor),
           const SizedBox(width: 6),
-          Text('TEAM · $done/${members.length} PARTS DONE',
-              style: const TextStyle(color: teamColor, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+          Text('Team, $done of ${members.length} parts done',
+              style: const TextStyle(color: teamColor, fontSize: 14, fontWeight: FontWeight.w600)),
         ]),
         const SizedBox(height: 6),
         ClipRRect(
@@ -62,7 +58,7 @@ class TeamTaskPanel extends StatelessWidget {
           const SizedBox(height: 10),
           OutlinedButton.icon(
             onPressed: busy ? null : () => _addMember(context, id, members),
-            icon: const Icon(Icons.person_add_alt_rounded),
+            icon: const Icon(Icons.person_add_alt_outlined),
             label: const Text('Add member'),
           ),
         ],
@@ -79,7 +75,7 @@ class TeamTaskPanel extends StatelessWidget {
                           run(() => api.setTaskStatus(id, 'Done'), 'Team task closed');
                         }
                       },
-                icon: const Icon(Icons.check_circle_outline_rounded),
+                icon: const Icon(Icons.check_circle_outline_outlined),
                 label: const Text('Close task'),
               ),
             if (live)
@@ -92,13 +88,13 @@ class TeamTaskPanel extends StatelessWidget {
                           run(() => api.setTaskStatus(id, 'Cancelled'), 'Cancelled');
                         }
                       },
-                icon: const Icon(Icons.block_rounded),
+                icon: const Icon(Icons.block_outlined),
                 label: const Text('Cancel'),
               ),
             if (status == 'Cancelled')
               OutlinedButton.icon(
                 onPressed: busy ? null : () => run(() => api.setTaskStatus(id, 'To Do'), 'Restored'),
-                icon: const Icon(Icons.restore_rounded),
+                icon: const Icon(Icons.restore_outlined),
                 label: const Text('Restore'),
               ),
           ]),
@@ -121,17 +117,12 @@ class TeamTaskPanel extends StatelessWidget {
     final st = '${m['status']}';
     final small = TextStyle(color: AppColors.textMuted, fontSize: 11);
     return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: AppColors.bgCard,
-        border: Border.all(color: mine ? AppColors.accent.withValues(alpha: 0.5) : AppColors.divider),
-        borderRadius: BorderRadius.circular(12),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.divider))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(
-            child: Text('${m['userName']}${m['empCode'] != null ? ' (${m['empCode']})' : ''}${mine ? ' · you' : ''}',
+            child: Text('${m['userName']}${m['empCode'] != null ? ' (${m['empCode']})' : ''}${mine ? ', you' : ''}',
                 style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
           ),
           Pill(st, partColor(st)),
@@ -146,7 +137,7 @@ class TeamTaskPanel extends StatelessWidget {
               if (m['startedAt'] != null) 'Started ${fmtDateTime(m['startedAt'])}',
               if (m['completedAt'] != null) 'Done ${fmtDateTime(m['completedAt'])}',
               if ((m['reworkCount'] ?? 0) > 0) 'Sent back ×${m['reworkCount']}',
-            ].join(' · '), style: small),
+            ].join(', '), style: small),
           ),
         if (st == 'Done' && m['completionNote'] != null)
           Container(
@@ -163,7 +154,7 @@ class TeamTaskPanel extends StatelessWidget {
             child: FilledButton.icon(
               onPressed: busy ? null : () => run(() => api.startTeamPart(id, mid), 'Your part is started'),
               style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-              icon: const Icon(Icons.play_arrow_rounded),
+              icon: const Icon(Icons.play_arrow),
               label: const Text('Start my part'),
             ),
           ),
@@ -178,7 +169,7 @@ class TeamTaskPanel extends StatelessWidget {
                       if (note != null && note.isNotEmpty) run(() => api.finishTeamPart(id, mid, note), 'Your part is done');
                     },
               style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-              icon: const Icon(Icons.check_circle_rounded),
+              icon: const Icon(Icons.check_circle),
               label: const Text('Mark my part done'),
             ),
           ),
@@ -193,7 +184,7 @@ class TeamTaskPanel extends StatelessWidget {
                         final part = await ask('${m['userName']}’s part', 'What this person does', initial: m['part']?.toString());
                         if (part != null) run(() => api.editTeamPart(id, mid, part), 'Part updated');
                       },
-                icon: const Icon(Icons.edit_rounded, size: 16),
+                icon: const Icon(Icons.edit_outlined, size: 16),
                 label: const Text('Edit part'),
               ),
             if (st == 'Done')
@@ -206,7 +197,7 @@ class TeamTaskPanel extends StatelessWidget {
                           run(() => api.sendBackTeamPart(id, mid, reason), 'Part sent back');
                         }
                       },
-                icon: const Icon(Icons.undo_rounded, size: 16),
+                icon: const Icon(Icons.undo_outlined, size: 16),
                 label: const Text('Send back'),
               ),
             if (st == 'Pending' && count > 1)
@@ -219,7 +210,7 @@ class TeamTaskPanel extends StatelessWidget {
                         }
                       },
                 style: TextButton.styleFrom(foregroundColor: AppColors.accent3),
-                icon: const Icon(Icons.person_remove_alt_1_rounded, size: 16),
+                icon: const Icon(Icons.person_remove_alt_1_outlined, size: 16),
                 label: const Text('Remove'),
               ),
           ]),
@@ -234,7 +225,7 @@ class TeamTaskPanel extends StatelessWidget {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: AppColors.bgCard,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
       builder: (_) => PersonPicker(
         title: 'Add team member',
         load: () async => [for (final u in await MisApi.instance.teamUsers()) if (!taken.contains(u['id'])) u],

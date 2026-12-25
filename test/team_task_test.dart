@@ -44,7 +44,7 @@ void main() {
 
   testWidgets('member sees Start on their own pending part, not creator tools', (t) async {
     await _pump(t, _task(myPartId: 11, creator: false));
-    expect(find.text('TEAM · 1/3 PARTS DONE'), findsOneWidget);
+    expect(find.text('Team, 1 of 3 parts done'), findsOneWidget);
     expect(find.text('Start my part'), findsOneWidget);
     expect(find.text('120 bars checked'), findsOneWidget);
     expect(find.textContaining('Sent back ×1'), findsOneWidget);

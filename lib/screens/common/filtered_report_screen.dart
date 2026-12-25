@@ -1,192 +1,275 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../../config/access_control.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
+import '../../services/offline_store.dart';
 import '../../services/record_utils.dart';
+import '../../services/report_params.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/paged_rows.dart';
+import '../../widgets/highlight.dart';
 import '../../widgets/pp_widgets.dart';
-import 'detail_screen.dart';
+import '../project/project_picker.dart';
+import 'list_screen.dart' show projectLine;
+import 'profit_loss_view.dart';
+import 'report_view.dart';
 import 'session.dart';
+import 'table_model.dart';
+import 'table_screen.dart';
 
-/// Reports with filters — Central Accounting (Trial Balance, ledgers, Day
-/// Book…), Cash Flow, Bank Statements, Fund Heads, Schedule Compliance.
-///
-/// Top: filter chips (period · this project / all projects · account).
-/// Then the totals as big tiles, then every list in the answer as tappable
-/// rows (tree rows such as P&L groups expand in place).
-class FilteredReportScreen extends StatefulWidget {
+/// Reports and ledgers, with date / month / account filters.
+class FilteredReportScreen extends StatelessWidget {
   final ErpModule module;
   const FilteredReportScreen({super.key, required this.module});
+
   @override
-  State<FilteredReportScreen> createState() => _FilteredReportScreenState();
+  Widget build(BuildContext context) => Scaffold(
+        appBar: PPAppBar(title: module.title, subtitle: projectLine(module), actions: [PinAction(module)]),
+        body: ReportBody(module: module),
+      );
 }
 
-class _FilteredReportScreenState extends State<FilteredReportScreen> {
-  static final _day = DateFormat('yyyy-MM-dd');
-  static final _show = DateFormat('dd MMM yy');
+/// The report itself (also used inside tabs).
+class ReportBody extends StatefulWidget {
+  final ErpModule module;
+  const ReportBody({super.key, required this.module});
+  @override
+  State<ReportBody> createState() => _ReportBodyState();
+}
+
+class _ReportBodyState extends State<ReportBody> with AutomaticKeepAliveClientMixin {
+  static final _show = DateFormat('d MMM yy');
 
   late DateTime _from, _to, _asOf, _month;
-  bool _thisProject = true;
+  late int _year;
+  Map<String, dynamic>? _project = ApiService.instance.currentProject; // null: every project
+  late AccountPicker? _picker = m.picker;
   Map<String, dynamic>? _account; // chosen vendor / bank / cost centre
-  dynamic _data;
+  dynamic _raw;
+  ReportData? _data;
+  final _open = <ReportRow>{};
   bool _loading = false;
   String? _error;
   String _q = '';
+  int _gen = 0;
+  DateTime? _savedAt; // set when showing the offline copy
+
+  // reports whose rows the server sends in pages (bank statements, petty cash)
+  int _page = 1;
+  int? _total;
+  bool _hasNext = false, _more = false, _moreFailed = false;
 
   ErpModule get m => widget.module;
-  bool get _hasProject => ApiService.instance.projectCode != null;
-  bool get _needsAccount => m.picker != null && _account == null;
+  bool get _needsAccount => _picker != null && _account == null;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void dispose() {
+    NetworkStatus.instance.backOnline.removeListener(_load);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    _to = today;
-    _asOf = today;
-    _month = DateTime(now.year, now.month);
-    _from = m.rangeDefaultsToday ? today : _fyStart(today);
-    if (_needsAccount) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _pickAccount());
-    } else {
-      _load();
-    }
+    final p = ReportPeriod.opening(m);
+    _from = p.from;
+    _to = p.to;
+    _asOf = p.asOf;
+    _month = p.month;
+    _year = p.year;
+    NetworkStatus.instance.backOnline.addListener(_load);
+    if (!_needsAccount) _load();
   }
 
-  /// Indian financial year: 1 April.
-  static DateTime _fyStart(DateTime d) => DateTime(d.month >= 4 ? d.year : d.year - 1, 4, 1);
+  static DateTime _fyStart(DateTime d) => ReportPeriod.fyStart(d);
 
-  Map<String, String> get _params {
-    final p = <String, String>{...?m.params};
-    switch (m.filter) {
-      case ReportFilter.range:
-        p[m.fromParam] = _day.format(_from);
-        p[m.toParam] = _day.format(_to);
-      case ReportFilter.asOf:
-        p[m.dateParam] = _day.format(_asOf);
-      case ReportFilter.month:
-        p[m.dateParam] = m.dateParam == 'month' ? DateFormat('yyyy-MM').format(_month) : _day.format(_month);
-      case ReportFilter.none:
-        break;
-    }
-    if (m.projectParam != null && _thisProject && _hasProject) {
-      p[m.projectParam!] = ApiService.instance.projectCode!;
-    }
-    if (m.picker != null && _account != null) {
-      p[m.picker!.param] = '${_account![m.picker!.idKey]}';
-    }
-    return p;
+  ReportPeriod get _period => ReportPeriod(from: _from, to: _to, asOf: _asOf, month: _month, year: _year);
+  String? get _scope => _project?['projectCode']?.toString();
+
+  Map<String, String> get _params => {
+        ..._period.params(m, projectCode: _scope),
+        if (_picker != null && _account != null) ...{_picker!.param: '${_account![_picker!.idKey]}', ..._picker!.extra},
+      };
+
+  /// Set while the report shows what it opens with (see [ReportPeriod.alias]).
+  String? get _alias {
+    if (_picker != null) return null;
+    final open = ReportPeriod.opening(m).params(m, projectCode: ApiService.instance.projectCode);
+    return '$open' == '$_params' ? ReportPeriod.alias(m, ApiService.instance.projectCode) : null;
   }
 
   Future<void> _load() async {
     if (_needsAccount) return;
+    final gen = ++_gen;
     setState(() { _loading = true; _error = null; });
     try {
-      final d = await ApiService.instance.get(m.endpoint!, params: _params, projectScoped: m.projectScoped);
-      if (mounted) setState(() { _data = d; _loading = false; });
+      final paged = m.pageSize == null
+          ? null
+          : await ApiService.instance.getPage(m.endpoint!, params: _params, projectScoped: m.projectScoped, page: 1, limit: m.pageSize!, alias: _alias);
+      DateTime? saved = paged?.savedAt;
+      final d = paged != null
+          ? paged.data
+          : await ApiService.instance.get(m.endpoint!, params: _params, projectScoped: m.projectScoped, alias: _alias, onCached: (t) => saved = t);
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _savedAt = saved;
+        _page = 1;
+        _total = paged?.total;
+        _hasNext = paged?.hasNext ?? false;
+        _more = _moreFailed = false;
+        _raw = d;
+        _data = ReportData(d);
+        _open.clear();
+        // short statements open one level deep, long ones stay folded
+        if (_data!.rowCount <= 6) for (final s in _data!.sections) { _open.addAll(s.$2.where((r) => r.children.isNotEmpty)); }
+        _loading = false;
+      });
     } on ApiException catch (e) {
-      if (e.code == 401 && mounted) return handleSessionExpired(context);
-      if (mounted) setState(() { _error = e.message; _loading = false; });
+      if (!mounted || gen != _gen) return;
+      if (e.code == 401) return handleSessionExpired(context);
+      setState(() { _error = e.message; _loading = false; });
     } catch (e) {
-      if (mounted) setState(() { _error = '$e'; _loading = false; });
+      if (mounted && gen == _gen) setState(() { _error = '$e'; _loading = false; });
     }
   }
 
+  /// Next page of the main rows. While searching it goes on to the end, so
+  /// the search covers everything.
+  Future<void> _next() async {
+    if (!_hasNext || _more || _moreFailed || _loading) return;
+    final gen = _gen;
+    setState(() => _more = true);
+    try {
+      final p = await ApiService.instance
+          .getPage(m.endpoint!, params: _params, projectScoped: m.projectScoped, page: _page + 1, limit: m.pageSize!, alias: _alias);
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _data!.append(ReportData(p.data));
+        _page++;
+        _hasNext = p.hasNext;
+        _more = false;
+      });
+      if (_q.isNotEmpty) _next();
+    } catch (_) {
+      if (mounted && gen == _gen) setState(() { _more = false; _moreFailed = true; });
+    }
+  }
+
+  /// The main rows when they are a plain list, not groups inside groups.
+  List<Map<String, dynamic>>? _flat(ReportData d) {
+    if (identical(_flatOf, d) && _flatRows == d.rowCount) return _flatList;
+    _flatOf = d;
+    _flatRows = d.rowCount;
+    _flatList = null;
+    for (final (_, list) in d.sections) {
+      if (list.length > 2 && list.every((r) => r.children.isEmpty)) {
+        final rows = [for (final r in list) r.raw];
+        if (TableModel(rows, _nameOf(rows)).cols.length > 2) _flatList = rows;
+        break;
+      }
+    }
+    return _flatList;
+  }
+
+  ReportData? _flatOf;
+  int _flatRows = 0;
+  List<Map<String, dynamic>>? _flatList;
+
+  static String _nameOf(List<Map<String, dynamic>> rows) {
+    for (final k in const ['voucherNo', 'docNo', 'accountName', 'vendorName', 'ledgerName', 'ccName', 'headName', 'assetName', 'name', 'full_name', 'label', 'title', 'particular', 'referenceNo']) {
+      if (rows.every((r) => r[k] is String && '${r[k]}'.trim().isNotEmpty)) return k;
+    }
+    return RecordUtils.titleKey(rows.first) ?? rows.first.keys.first;
+  }
+
+  void _table(List<Map<String, dynamic>> rows) => Navigator.push(context, MaterialPageRoute(
+        builder: (_) => TableScreen(
+          title: m.title, rows: rows, nameKey: _nameOf(rows), complete: !_hasNext,
+          subtitle: _hasNext ? 'First ${rows.length}${_total == null ? '' : ' of $_total'} rows' : '${rows.length} rows',
+        ),
+      ));
+
   // ── filter actions ────────────────────────────────────────────────────────
+
+  Future<T?> _choose<T>(String title, List<(T, String, String?)> options, T? selected) => showModalBottomSheet<T>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.7),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const SheetHandle(),
+              Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text(title, style: AppText.heading)),
+              Flexible(
+                child: ListView(shrinkWrap: true, children: [
+                  for (final (v, label, sub) in options)
+                    ListTile(
+                      title: Text(label),
+                      subtitle: sub == null ? null : Text(sub),
+                      trailing: v == selected ? Icon(Icons.check, color: AppColors.accent) : null,
+                      onTap: () => Navigator.pop(c, v),
+                    ),
+                ]),
+              ),
+              const SizedBox(height: 8),
+            ]),
+          ),
+        ),
+      );
 
   Future<void> _pickPeriod() async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     switch (m.filter) {
       case ReportFilter.range:
-        final presets = <String, (DateTime, DateTime)>{
-          'Today': (today, today),
-          'Yesterday': (today.subtract(const Duration(days: 1)), today.subtract(const Duration(days: 1))),
-          'This month': (DateTime(today.year, today.month), today),
-          'Last month': (DateTime(today.year, today.month - 1), DateTime(today.year, today.month, 0)),
-          'This financial year': (_fyStart(today), today),
-          'Last financial year': (DateTime(_fyStart(today).year - 1, 4, 1), DateTime(_fyStart(today).year, 3, 31)),
+        final fy = _fyStart(today);
+        final presets = <(DateTime, DateTime), String>{
+          (today, today): 'Today',
+          (DateTime(today.year, today.month, today.day - 1), DateTime(today.year, today.month, today.day - 1)): 'Yesterday',
+          (DateTime(today.year, today.month), today): 'This month',
+          (DateTime(today.year, today.month - 1), DateTime(today.year, today.month, 0)): 'Last month',
+          (fy, today): 'This financial year',
+          (DateTime(fy.year - 1, 4, 1), DateTime(fy.year, 3, 31)): 'Last financial year',
         };
-        final choice = await showModalBottomSheet<String>(
-          context: context,
-          backgroundColor: AppColors.bgCard,
-          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-          builder: (c) => SafeArea(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const _SheetHandle(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 4, 18, 8),
-                child: Text('Choose period', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
-              ),
-              for (final e in presets.entries)
-                ListTile(
-                  leading: const Icon(Icons.event_rounded),
-                  title: Text(e.key),
-                  subtitle: Text('${_show.format(e.value.$1)} – ${_show.format(e.value.$2)}'),
-                  onTap: () => Navigator.pop(c, e.key),
-                ),
-              ListTile(
-                leading: const Icon(Icons.edit_calendar_rounded),
-                title: const Text('Custom dates…'),
-                onTap: () => Navigator.pop(c, '_custom'),
-              ),
-              const SizedBox(height: 8),
-            ]),
-          ),
-        );
-        if (choice == null || !mounted) return;
-        if (choice == '_custom') {
+        final custom = (DateTime(1900), DateTime(1900));
+        final c = await _choose<(DateTime, DateTime)>('Choose period', [
+          for (final e in presets.entries) (e.key, e.value, '${_show.format(e.key.$1)} to ${_show.format(e.key.$2)}'),
+          (custom, 'Choose dates', null),
+        ], (_from, _to));
+        if (c == null || !mounted) return;
+        if (c == custom) {
           final r = await showDateRangePicker(
             context: context,
             firstDate: DateTime(2018),
             lastDate: today.add(const Duration(days: 365)),
             initialDateRange: DateTimeRange(start: _from, end: _to),
           );
-          if (r == null) return;
+          if (r == null || !mounted) return;
           setState(() { _from = r.start; _to = r.end; });
         } else {
-          final (f, t) = presets[choice]!;
-          setState(() { _from = f; _to = t; });
+          setState(() { _from = c.$1; _to = c.$2; });
         }
       case ReportFilter.asOf:
         final d = await showDatePicker(context: context, firstDate: DateTime(2018),
             lastDate: today.add(const Duration(days: 365)), initialDate: _asOf, helpText: 'Balances as on');
-        if (d == null) return;
+        if (d == null || !mounted) return;
         setState(() => _asOf = d);
       case ReportFilter.month:
-        final d = await showModalBottomSheet<DateTime>(
-          context: context,
-          backgroundColor: AppColors.bgCard,
-          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-          builder: (c) => SafeArea(
-            child: SizedBox(
-              height: 420,
-              child: Column(children: [
-                const _SheetHandle(),
-                Text('Choose month', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
-                Expanded(
-                  child: ListView(children: [
-                    for (var i = -2; i < 18; i++)
-                      Builder(builder: (_) {
-                        final mo = DateTime(today.year, today.month - i);
-                        final sel = mo.year == _month.year && mo.month == _month.month;
-                        return ListTile(
-                          leading: Icon(sel ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-                              color: sel ? AppColors.accent : AppColors.textMuted),
-                          title: Text(DateFormat('MMMM yyyy').format(mo)),
-                          trailing: i == 0 ? const Text('This month') : null,
-                          onTap: () => Navigator.pop(c, mo),
-                        );
-                      }),
-                  ]),
-                ),
-              ]),
-            ),
-          ),
-        );
-        if (d == null) return;
+        final f = DateFormat('MMMM yyyy');
+        final d = await _choose<DateTime>('Choose month', [
+          for (var i = -2; i < 24; i++) (DateTime(today.year, today.month - i), f.format(DateTime(today.year, today.month - i)), i == 0 ? 'This month' : null),
+        ], _month);
+        if (d == null || !mounted) return;
         setState(() => _month = d);
+      case ReportFilter.year:
+        final y = await _choose<int>('Choose year', [for (var i = 0; i < 6; i++) (today.year - i, '${today.year - i}', null)], _year);
+        if (y == null || !mounted) return;
+        setState(() => _year = y);
       case ReportFilter.none:
         return;
     }
@@ -194,26 +277,29 @@ class _FilteredReportScreenState extends State<FilteredReportScreen> {
   }
 
   Future<void> _pickAccount() async {
+    if (m.morePickers.isNotEmpty) {
+      final p = await _choose<AccountPicker>('Which kind of account?', [
+        for (final x in [m.picker!, ...m.morePickers]) (x, '${x.label[0].toUpperCase()}${x.label.substring(1)}', null),
+      ], _picker);
+      if (p == null || !mounted) return;
+      if (p != _picker) setState(() { _picker = p; _account = null; _raw = null; _data = null; });
+    }
+    if (!mounted) return;
     final picked = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.bgCard,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => _AccountPickerSheet(picker: m.picker!),
+      builder: (_) => _AccountPickerSheet(picker: _picker!),
     );
-    if (!mounted) return;
-    if (picked != null) {
-      setState(() => _account = picked);
-      _load();
-    } else {
-      setState(() {}); // shows the "choose …" prompt
-    }
+    if (!mounted || picked == null) return;
+    setState(() => _account = picked);
+    _load();
   }
 
   String get _periodLabel => switch (m.filter) {
         ReportFilter.range => _from == _to ? _show.format(_from) : '${_show.format(_from)} – ${_show.format(_to)}',
-        ReportFilter.asOf => 'As on ${_show.format(_asOf)}',
+        ReportFilter.asOf => _show.format(_asOf),
         ReportFilter.month => DateFormat('MMMM yyyy').format(_month),
+        ReportFilter.year => '$_year',
         ReportFilter.none => '',
       };
 
@@ -221,394 +307,153 @@ class _FilteredReportScreenState extends State<FilteredReportScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final p = ApiService.instance.currentProject;
-    final scope = m.projectParam == null
-        ? null
-        : (_thisProject && p != null ? '${p['projectCode']} • ${p['projectName'] ?? ''}' : 'All projects');
-    return Scaffold(
-      backgroundColor: AppColors.bg,
-      appBar: PPAppBar(title: m.title, subtitle: scope),
-      body: Column(children: [
-        _filterBar(),
-        Expanded(child: _body()),
-      ]),
-    );
+    super.build(context);
+    return Column(children: [
+      _filterBar(),
+      SizedBox(height: 2, child: _loading && _data != null ? const LinearProgressIndicator(minHeight: 2) : null),
+      Expanded(child: _body()),
+    ]);
   }
 
   Widget _filterBar() {
-    final chips = <Widget>[
-      if (m.picker != null)
-        _FilterChip(
-          icon: Icons.person_search_rounded,
-          label: _account == null ? 'Choose ${m.picker!.label}' : _nameOf(_account!),
-          highlight: _account == null,
-          onTap: _pickAccount,
-        ),
-      if (m.filter != ReportFilter.none)
-        _FilterChip(icon: Icons.calendar_month_rounded, label: _periodLabel, onTap: _pickPeriod),
-      if (m.projectParam != null && _hasProject)
-        _FilterChip(
-          icon: _thisProject ? Icons.apartment_rounded : Icons.public_rounded,
-          label: _thisProject ? 'This project' : 'All projects',
-          onTap: () { setState(() => _thisProject = !_thisProject); _load(); },
-        ),
+    final account = _picker == null
+        ? null
+        : FilterCell(_picker!.label, _account == null ? 'Choose ${_picker!.label}' : accountName(_account!), _pickAccount, highlight: _account == null);
+    final cells = <Widget>[
+      if (m.filter != ReportFilter.none) FilterCell(m.filter == ReportFilter.asOf ? 'As on' : 'Period', _periodLabel, _pickPeriod),
+      if (m.projectParam != null)
+        // beside the period there is room for the code only
+        FilterCell('Project', m.filter != ReportFilter.none && _project != null ? '$_scope' : projectPickLabel(_project), () async {
+          final v = await pickProjectFilter(context, selected: _scope,
+              withAll: m.key != 'cash_flow' || const {'admin', 'super_admin'}.contains(AccessControl.role)); // the company's cash flow is for admins
+          if (v == null || !mounted || v.project?['projectCode'] == _scope) return;
+          setState(() => _project = v.project);
+          _load();
+        }),
     ];
-    if (chips.isEmpty) return const SizedBox.shrink();
-    return Container(
-      width: double.infinity,
-      color: AppColors.bg,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(children: [for (final c in chips) Padding(padding: const EdgeInsets.only(right: 8), child: c)]),
-      ),
+    if (account == null && cells.isEmpty) return const SizedBox.shrink();
+    return Material(
+      color: AppColors.bgCard,
+      child: Column(children: [
+        if (account != null) ...[account, Divider(height: 1, color: AppColors.divider)],
+        if (cells.isNotEmpty)
+          IntrinsicHeight(
+            child: Row(children: [
+              for (var i = 0; i < cells.length; i++) ...[
+                if (i > 0) VerticalDivider(width: 1, color: AppColors.divider),
+                Expanded(flex: i == 0 ? 4 : 3, child: cells[i]),
+              ],
+            ]),
+          ),
+        Divider(height: 1, color: AppColors.divider),
+      ]),
     );
   }
 
   Widget _body() {
     if (_needsAccount) {
       return EmptyState(
-        icon: Icons.touch_app_rounded,
-        title: 'Choose a ${m.picker!.label}',
-        message: 'This report shows one ${m.picker!.label} at a time.',
-        action: FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-          onPressed: _pickAccount,
-          icon: const Icon(Icons.search_rounded),
-          label: Text('Choose ${m.picker!.label}'),
-        ),
+        icon: Icons.manage_search_outlined,
+        title: 'Choose a ${_picker!.label}',
+        message: 'This report shows one account at a time.',
+        action: FilledButton(onPressed: _pickAccount, child: Text('Choose ${_picker!.label}')),
       );
     }
-    if (_loading && _data == null) {
-      return ListView(padding: const EdgeInsets.all(12), children: List.generate(5,
-          (_) => const Padding(padding: EdgeInsets.only(bottom: 10), child: ShimmerLoader(height: 80, radius: 16))));
-    }
-    if (_error != null) {
-      return EmptyState(icon: Icons.cloud_off_rounded, title: 'Couldn\'t load ${m.title}', message: _error,
-          action: OutlinedButton(onPressed: _load, child: const Text('Try again')));
-    }
-    final (totals, sections) = _split(_data);
-    final rowCount = sections.fold<int>(0, (n, s) => n + s.$2.length);
-    final children = <Widget>[
-      if (_loading) const LinearProgressIndicator(minHeight: 2),
-      if (totals.isNotEmpty) _TotalsGrid(totals: totals),
-      if (rowCount > 8)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: TextField(
-            onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
-            decoration: InputDecoration(
-              hintText: 'Search in ${m.title}…',
-              prefixIcon: const Icon(Icons.search_rounded),
-              isDense: true,
-              filled: true,
-              fillColor: AppColors.bgCard,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-            ),
-          ),
-        ),
-      for (final (title, rows) in sections) _RowsSection(title: title, rows: _filter(rows)),
-      if (totals.isEmpty && rowCount == 0)
-        const EmptyState(icon: Icons.insert_chart_outlined_rounded, title: 'Nothing for this period',
-            message: 'Try another period or "All projects".'),
-    ];
-    return RefreshIndicator(
+    if (_error != null) return LoadFailed(what: m.title, message: _error, onRetry: _load);
+    if (_data == null) return const SkeletonRows(rows: 12);
+    if (m.key == 'profit_loss') return ProfitLossView(data: _raw, onRefresh: _load);
+    final d = _data!;
+    return SearchScope(words: _q.isEmpty ? const [] : [_q], child: RefreshIndicator(
       onRefresh: _load,
-      color: AppColors.accent,
-      child: ListView(padding: const EdgeInsets.fromLTRB(12, 6, 12, 32), children: children),
-    );
-  }
-
-  List<Map<String, dynamic>> _filter(List<Map<String, dynamic>> rows) {
-    if (_q.isEmpty) return rows;
-    bool hit(Map<String, dynamic> r) =>
-        r.values.any((v) => v is! Map && v is! List && '$v'.toLowerCase().contains(_q)) ||
-        (r['children'] is List && RecordUtils.extractList(r['children']).any(hit));
-    return rows.where(hit).toList();
-  }
-
-  /// Totals (numbers at the top level, or inside "totals"/"summary") and the
-  /// lists to show as sections.
-  static (List<MapEntry<String, num>>, List<(String, List<Map<String, dynamic>>)>) _split(dynamic d) {
-    final totals = <MapEntry<String, num>>[];
-    final sections = <(String, List<Map<String, dynamic>>)>[];
-    if (d is List) {
-      sections.add(('Records', RecordUtils.extractList(d)));
-    } else if (d is Map) {
-      void addNums(Map src) {
-        for (final e in src.entries) {
-          final k = '${e.key}';
-          final v = e.value;
-          if (v is num && !RecordUtils.isInternal(k) && !k.toLowerCase().endsWith('id') && !k.toLowerCase().contains('count')) {
-            totals.add(MapEntry(k, v));
-          }
-        }
-      }
-      addNums(d);
-      for (final e in d.entries) {
-        final v = e.value;
-        if (v is Map && const {'totals', 'summary', 'total', 'grand'}.contains('${e.key}'.toLowerCase())) {
-          addNums(v);
-        } else if (v is List && v.isNotEmpty && v.first is Map) {
-          sections.add((RecordUtils.humanize('${e.key}'), RecordUtils.extractList(v)));
-        }
-      }
-    }
-    return (totals, sections);
+      child: LoadMore(onMore: _next, child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          if (_savedAt != null) SliverToBoxAdapter(child: SavedCopyNote(savedAt: _savedAt!)),
+          const SliverToBoxAdapter(child: SizedBox(height: 6)),
+          if (d.rowCount > 8)
+            SliverToBoxAdapter(
+              child: Material(
+                color: AppColors.bgCard,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: Row(children: [Expanded(child: SearchField(
+                    hint: 'Search ${_total ?? d.rowCount} rows',
+                    busy: _q.isNotEmpty && _more,
+                    onChanged: (v) {
+                      setState(() => _q = v.trim().toLowerCase());
+                      if (_q.isNotEmpty) _next();
+                    },
+                  )),
+                    if (_flat(d) case final rows?)
+                      IconButton(tooltip: 'Full table', icon: Icon(Icons.table_chart_outlined, color: AppColors.textSecondary), onPressed: () => _table(rows)),
+                  ]),
+                ),
+              ),
+            ),
+          ...reportSlivers(context, d, open: _open, query: _q, toggle: (r) => setState(() => _open.contains(r) ? _open.remove(r) : _open.add(r))),
+          // totals alone are an answer too; say "nothing" only when they are all zero
+          if (d.rowCount == 0 && d.figures.every((f) => f.value == 0))
+            SliverToBoxAdapter(
+              child: EmptyState(
+                icon: Icons.insert_chart_outlined,
+                title: 'Nothing for this period',
+                message: m.filter == ReportFilter.none ? null : 'Choose another period${m.projectParam != null ? ', or show all projects' : ''}.',
+              ),
+            ),
+          if (_hasNext) SliverToBoxAdapter(child: MoreFooter(busy: true, failed: _moreFailed, onRetry: () { setState(() => _moreFailed = false); _next(); })),
+          SliverToBoxAdapter(child: SizedBox(height: 16 + MediaQuery.paddingOf(context).bottom)),
+        ],
+      )),
+    ));
   }
 }
 
 // ── pieces ───────────────────────────────────────────────────────────────────
 
 /// Best display name for a vendor / bank / cost-centre record.
-String _nameOf(Map<String, dynamic> r) {
-  for (final e in r.entries) {
-    final k = e.key.toLowerCase();
-    if (k.endsWith('name') && !k.contains('project') && !k.contains('created') && !k.contains('user') &&
-        e.value != null && '${e.value}'.trim().isNotEmpty) {
-      return '${e.value}';
-    }
+String accountName(Map<String, dynamic> r) {
+  for (final k in const ['ledgerName', 'bankName', 'ccName', 'vendorName', 'name', 'headName']) {
+    final v = r[k];
+    if (v != null && '$v'.trim().isNotEmpty) return '$v';
   }
   final k = RecordUtils.titleKey(r);
   return k == null ? '—' : RecordUtils.text(r, k);
 }
 
 String? _codeOf(Map<String, dynamic> r) {
-  for (final e in r.entries) {
-    final k = e.key.toLowerCase();
-    if ((k.endsWith('code') && k != 'projectcode') || k == 'accountno' || k == 'accountnumber') {
-      if (e.value != null && '${e.value}'.trim().isNotEmpty) return '${e.value}';
-    }
+  for (final k in const ['ledgerCode', 'bankCode', 'ccCode', 'vendorCode', 'code']) {
+    final v = r[k];
+    if (v != null && '$v'.trim().isNotEmpty) return '$v';
   }
   return null;
 }
 
-class _SheetHandle extends StatelessWidget {
-  const _SheetHandle();
-  @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.symmetric(vertical: 10),
-        width: 40, height: 4,
-        decoration: BoxDecoration(color: AppColors.glassBorder, borderRadius: BorderRadius.circular(2)),
-      );
-}
-
-class _FilterChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
+/// Small label over the chosen value; tap to change.
+/// One filter under a screen's title: what it is, and what it is set to.
+class FilterCell extends StatelessWidget {
+  final String label, value;
   final VoidCallback onTap;
   final bool highlight;
-  const _FilterChip({required this.icon, required this.label, required this.onTap, this.highlight = false});
+  const FilterCell(this.label, this.value, this.onTap, {super.key, this.highlight = false});
 
   @override
-  Widget build(BuildContext context) => Material(
-        color: highlight ? AppColors.accent : AppColors.bgCard,
-        borderRadius: BorderRadius.circular(20),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: highlight ? AppColors.accent : AppColors.divider),
-            ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icon, size: 16, color: highlight ? Colors.white : AppColors.accent),
-              const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 220),
-                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: highlight ? Colors.white : AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
-              ),
-              const SizedBox(width: 2),
-              Icon(Icons.arrow_drop_down_rounded, size: 18, color: highlight ? Colors.white : AppColors.textMuted),
-            ]),
-          ),
-        ),
-      );
-}
-
-class _TotalsGrid extends StatelessWidget {
-  final List<MapEntry<String, num>> totals;
-  const _TotalsGrid({required this.totals});
-
-  bool _isMoney(String k) {
-    final s = k.toLowerCase();
-    return !(s.contains('percent') || s.contains('pct') || s.contains('rate') || s.contains('score') ||
-        s.contains('days') || s.contains('qty') || s.contains('hours') || s.endsWith('count'));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SectionCard(
-      title: 'Summary',
-      margin: const EdgeInsets.only(bottom: 12),
-      child: LayoutBuilder(builder: (context, c) {
-        final w = (c.maxWidth - 10) / 2;
-        return Wrap(spacing: 10, runSpacing: 10, children: [
-          for (final e in totals)
-            Container(
-              width: w,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.accent.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(14),
-              ),
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 9, 10, 9),
+          child: Row(children: [
+            Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(RecordUtils.humanize(e.key), maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _isMoney(e.key) ? RecordUtils.money(e.value) : NumberFormat.decimalPattern('en_IN').format(e.value),
-                    style: TextStyle(
-                        color: e.value < 0 ? Colors.red.shade700 : AppColors.textPrimary,
-                        fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
-                ),
+                Text('${label[0].toUpperCase()}${label.substring(1)}', style: AppText.meta),
+                const SizedBox(height: 1),
+                Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: AppText.title.copyWith(fontSize: 14, color: highlight ? AppColors.accent : null)),
               ]),
             ),
-        ]);
-      }),
-    );
-  }
-}
-
-class _RowsSection extends StatelessWidget {
-  final String title;
-  final List<Map<String, dynamic>> rows;
-  const _RowsSection({required this.title, required this.rows});
-
-  @override
-  Widget build(BuildContext context) {
-    if (rows.isEmpty) return const SizedBox.shrink();
-    return SectionCard(
-      title: '$title · ${rows.length}',
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Column(children: [
-        for (var i = 0; i < rows.length; i++) _ReportRow(row: rows[i], last: i == rows.length - 1),
-      ]),
-    );
-  }
-}
-
-class _ReportRow extends StatelessWidget {
-  final Map<String, dynamic> row;
-  final bool last;
-  final int depth;
-  const _ReportRow({required this.row, this.last = false, this.depth = 0});
-
-  static const _amountKeys = [
-    'closingBalance', 'balance', 'net', 'netAmount', 'amount', 'total', 'totalAmount',
-    'available', 'outstanding', 'netPayable', 'debit', 'credit', 'totalDebit', 'totalCredit',
-  ];
-
-  String? get _amountKey {
-    for (final k in _amountKeys) {
-      if (row[k] is num) return k;
-    }
-    final k = RecordUtils.amountKey(row);
-    return k != null && row[k] is num ? k : null;
-  }
-
-  String get _title {
-    for (final k in ['name', 'accountName', 'vendorName', 'ledgerName', 'groupName', 'headName', 'label', 'title', 'narration', 'particulars']) {
-      final v = row[k];
-      if (v != null && '$v'.trim().isNotEmpty) return '$v';
-    }
-    final k = RecordUtils.titleKey(row);
-    return k == null ? '—' : RecordUtils.text(row, k);
-  }
-
-  String get _subtitle {
-    final bits = <String>[];
-    final dk = RecordUtils.dateKey(row);
-    if (dk != null && row[dk] != null) bits.add(RecordUtils.text(row, dk));
-    for (final k in ['voucherNo', 'docNo', 'code', 'accountCode', 'vendorCode', 'sourceType', 'type', 'status']) {
-      final v = row[k];
-      if (v != null && '$v'.trim().isNotEmpty && '$v' != _title) bits.add('$v');
-      if (bits.length >= 2) break;
-    }
-    if (row['debit'] is num && row['credit'] is num && _amountKey != 'debit') {
-      bits.add('Dr ${RecordUtils.money(row['debit'])} · Cr ${RecordUtils.money(row['credit'])}');
-    }
-    return bits.join(' • ');
-  }
-
-  void _details(BuildContext context) => showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: AppColors.bg,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-        builder: (_) => DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.7,
-          maxChildSize: 0.95,
-          builder: (_, ctrl) => ListView(
-            controller: ctrl,
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-            children: [const Center(child: _SheetHandle()), FieldsView(data: row, title: _title)],
-          ),
+            Icon(Icons.keyboard_arrow_down, size: 20, color: AppColors.textMuted),
+          ]),
         ),
       );
-
-  @override
-  Widget build(BuildContext context) {
-    final kids = row['children'] is List ? RecordUtils.extractList(row['children']) : const <Map<String, dynamic>>[];
-    final ak = _amountKey;
-    final amount = ak == null ? null : row[ak] as num;
-    final sub = _subtitle;
-    final tile = Row(children: [
-      if (kids.isNotEmpty) Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.textMuted),
-      Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(_title, maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: AppColors.textPrimary, fontWeight: depth == 0 ? FontWeight.w600 : FontWeight.w500, fontSize: 14)),
-          if (sub.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-            ),
-        ]),
-      ),
-      if (amount != null) ...[
-        const SizedBox(width: 10),
-        Text(RecordUtils.money(amount),
-            style: TextStyle(color: amount < 0 ? Colors.red.shade700 : AppColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 14)),
-      ],
-    ]);
-
-    final border = last ? null : Border(bottom: BorderSide(color: AppColors.divider));
-    if (kids.isEmpty) {
-      return InkWell(
-        onTap: () => _details(context),
-        child: Container(
-          padding: EdgeInsets.fromLTRB(depth * 14.0, 11, 0, 11),
-          decoration: BoxDecoration(border: border),
-          child: tile,
-        ),
-      );
-    }
-    return Container(
-      decoration: BoxDecoration(border: border),
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          tilePadding: EdgeInsets.only(left: depth * 14.0),
-          childrenPadding: EdgeInsets.zero,
-          showTrailingIcon: false,
-          title: tile,
-          children: [
-            for (var i = 0; i < kids.length; i++) _ReportRow(row: kids[i], depth: depth + 1, last: i == kids.length - 1),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// Searchable list of vendors / bank accounts / cost centres.
@@ -620,7 +465,7 @@ class _AccountPickerSheet extends StatefulWidget {
 }
 
 class _AccountPickerSheetState extends State<_AccountPickerSheet> {
-  List<Map<String, dynamic>> _all = [];
+  List<(String, String?, Map<String, dynamic>)> _all = [];
   bool _loading = true;
   String? _error;
   String _q = '';
@@ -632,9 +477,10 @@ class _AccountPickerSheetState extends State<_AccountPickerSheet> {
   }
 
   Future<void> _load() async {
+    setState(() { _loading = true; _error = null; });
     try {
       final d = await ApiService.instance.get(widget.picker.endpoint, projectScoped: false);
-      if (mounted) setState(() { _all = RecordUtils.extractList(d); _loading = false; });
+      if (mounted) setState(() { _all = [for (final r in RecordUtils.extractList(d)) (accountName(r), _codeOf(r), r)]; _loading = false; });
     } on ApiException catch (e) {
       if (mounted) setState(() { _error = e.message; _loading = false; });
     }
@@ -642,53 +488,39 @@ class _AccountPickerSheetState extends State<_AccountPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final items = _q.isEmpty
-        ? _all
-        : _all.where((r) => r.values.any((v) => v is! Map && v is! List && '$v'.toLowerCase().contains(_q))).toList();
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.85,
-      maxChildSize: 0.95,
-      builder: (_, ctrl) => Column(children: [
-        const _SheetHandle(),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: TextField(
-            autofocus: true,
-            onChanged: (v) => setState(() => _q = v.trim().toLowerCase()),
-            decoration: InputDecoration(
-              hintText: 'Search ${widget.picker.label}…',
-              prefixIcon: const Icon(Icons.search_rounded),
-              isDense: true,
-              filled: true,
-              fillColor: AppColors.bg,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-            ),
+    final items = _q.isEmpty ? _all : [for (final x in _all) if ('${x.$1} ${x.$2 ?? ''}'.toLowerCase().contains(_q)) x];
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.8,
+        maxChildSize: 0.94,
+        builder: (_, ctrl) => Column(children: [
+          const SheetHandle(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: SearchField(hint: 'Search ${widget.picker.label}', onChanged: (v) => setState(() => _q = v.trim().toLowerCase())),
           ),
-        ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null
-                  ? EmptyState(icon: Icons.cloud_off_rounded, title: 'Couldn\'t load list', message: _error)
-                  : items.isEmpty
-                      ? const EmptyState(icon: Icons.search_off_rounded, title: 'No match')
-                      : ListView.separated(
-                          controller: ctrl,
-                          itemCount: items.length,
-                          separatorBuilder: (_, __) => Divider(height: 1, color: AppColors.divider),
-                          itemBuilder: (_, i) {
-                            final r = items[i];
-                            final code = _codeOf(r);
-                            return ListTile(
-                              title: Text(_nameOf(r), maxLines: 1, overflow: TextOverflow.ellipsis),
-                              subtitle: code == null ? null : Text(code, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              onTap: () => Navigator.pop(context, r),
-                            );
-                          },
-                        ),
-        ),
-      ]),
+          Expanded(
+            child: _loading
+                ? const SkeletonRows(rows: 10, rowHeight: 68)
+                : _error != null
+                    ? LoadFailed(what: 'the list', message: _error, onRetry: _load)
+                    : items.isEmpty
+                        ? const EmptyState(icon: Icons.search_off_outlined, title: 'No match')
+                        : SearchScope(words: _q.isEmpty ? const [] : [_q], child: ListView.separated(
+                            controller: ctrl,
+                            itemCount: items.length,
+                            separatorBuilder: (_, __) => const RowLine(),
+                            itemBuilder: (_, i) => ListTile(
+                              title: HText(items[i].$1, maxLines: 1),
+                              subtitle: items[i].$2 == null ? null : HText(items[i].$2!, maxLines: 1),
+                              onTap: () => Navigator.pop(context, items[i].$3),
+                            ),
+                          )),
+          ),
+        ]),
+      ),
     );
   }
 }

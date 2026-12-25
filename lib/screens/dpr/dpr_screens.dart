@@ -8,9 +8,12 @@ import '../../services/api_service.dart';
 import '../../services/dpr_queue.dart';
 import '../../services/offline_store.dart';
 import '../../services/photo_stamp.dart';
+import '../../services/record_utils.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/paged_rows.dart';
 import '../../widgets/pp_widgets.dart';
+import '../../widgets/edox.dart';
 import '../common/print_view_screen.dart';
 import 'site_camera_screen.dart';
 
@@ -24,7 +27,7 @@ String _longDay(String day) {
   return '${w[d.weekday - 1]}, ${d.day.toString().padLeft(2, '0')} ${m[d.month - 1]} ${d.year}';
 }
 
-Color _sevColor(String? s) => s == 'high' ? Colors.red.shade700 : s == 'medium' ? Colors.orange.shade800 : AppColors.textSecondary;
+Color _sevColor(String? s) => s == 'high' ? AppColors.danger : s == 'medium' ? AppColors.warning : AppColors.textSecondary;
 
 void _snack(BuildContext context, String msg) => ScaffoldMessenger.of(context)
   ..hideCurrentSnackBar()
@@ -39,8 +42,8 @@ class DprScreen extends StatefulWidget {
   State<DprScreen> createState() => _DprScreenState();
 }
 
-class _DprScreenState extends State<DprScreen> {
-  List<Map<String, dynamic>> _days = [];
+class _DprScreenState extends State<DprScreen> with PagedRows<DprScreen> {
+  List<Map<String, dynamic>> get _days => rows;
   bool _loading = true;
   String? _error;
   DateTime? _savedAt;
@@ -60,14 +63,15 @@ class _DprScreenState extends State<DprScreen> {
     super.dispose();
   }
 
+  @override
+  Future<PageData> fetchPage(int page, int limit) => ApiService.instance.getPage('$_base/list', page: page, limit: limit);
+
   Future<void> _load() async {
     try {
-      DateTime? saved;
-      final data = await ApiService.instance.get('$_base/list', onCached: (t) => saved = t);
-      if (!mounted) return;
+      final p = await reloadRows();
+      if (p == null || !mounted) return;
       setState(() {
-        _days = data is List ? data.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
-        _savedAt = saved;
+        _savedAt = p.savedAt;
         _error = null;
         _loading = false;
       });
@@ -93,7 +97,7 @@ class _DprScreenState extends State<DprScreen> {
               backgroundColor: AppColors.accent,
               foregroundColor: AppColors.onAccent,
               onPressed: () => _openDay(today),
-              icon: const Icon(Icons.photo_camera_rounded),
+              icon: const Icon(Icons.photo_camera_outlined),
               label: const Text('Today'),
             )
           : null,
@@ -103,29 +107,39 @@ class _DprScreenState extends State<DprScreen> {
           listenable: DprQueue.instance,
           builder: (context, _) {
             final waiting = DprQueue.instance.items.where((q) => q.projectCode == ApiService.instance.projectCode).length;
-            if (_loading) return ListView(children: const [SizedBox(height: 200), Center(child: CircularProgressIndicator())]);
+            if (_loading) return const SkeletonRows(rows: 10, rowHeight: 84);
             if (_error != null && _days.isEmpty) {
-              return ListView(children: [EmptyState(icon: Icons.cloud_off_rounded, title: 'Could not load', message: _error)]);
+              return ListView(children: [EmptyState(icon: Icons.cloud_off_outlined, title: 'Could not load', message: _error)]);
             }
-            return ListView(
-              padding: const EdgeInsets.only(top: 12, bottom: 96),
-              children: [
-                if (_savedAt != null) SavedCopyNote(savedAt: _savedAt!),
-                if (waiting > 0)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                    child: Row(children: [
-                      Icon(Icons.schedule_rounded, size: 16, color: AppColors.accent4),
-                      const SizedBox(width: 6),
-                      Text('$waiting photo(s) waiting to upload', style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
-                    ]),
-                  ),
-                if (!hasToday && widget.module.canEdit)
-                  _DayTile(day: {'reportDate': today, 'workflowStatus': 'No report', 'photoCount': 0}, onTap: () => _openDay(today)),
-                if (_days.isEmpty && !widget.module.canEdit)
-                  const EmptyState(icon: Icons.photo_library_outlined, title: 'No reports yet'),
-                for (final d in _days) _DayTile(day: d, onTap: () => _openDay('${d['reportDate']}')),
-              ],
+            final head = <Widget>[
+              if (_savedAt != null) SavedCopyNote(savedAt: _savedAt!),
+              if (waiting > 0)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: Row(children: [
+                    Icon(Icons.schedule_outlined, size: 16, color: AppColors.warning),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text('$waiting photo${waiting == 1 ? '' : 's'} waiting to upload', style: AppText.sub)),
+                  ]),
+                ),
+              if (!hasToday && widget.module.canEdit)
+                _DayTile(day: {'reportDate': today, 'workflowStatus': 'No report', 'photoCount': 0}, onTap: () => _openDay(today)),
+              if (_days.isEmpty && !widget.module.canEdit)
+                const EmptyState(icon: Icons.photo_library_outlined, title: 'No reports yet'),
+            ];
+            return LoadMore(
+              onMore: loadMoreRows,
+              child: ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(bottom: 96),
+                itemCount: head.length + _days.length + 1,
+                itemBuilder: (_, i) {
+                  if (i < head.length) return head[i];
+                  final d = i - head.length;
+                  if (d == _days.length) return moreFooter();
+                  return _DayTile(day: _days[d], onTap: () => _openDay('${_days[d]['reportDate']}'));
+                },
+              ),
             );
           },
         ),
@@ -141,19 +155,20 @@ class _DayTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = '${day['workflowStatus'] ?? ''}'.replaceAll('_', ' ');
+    final status = RecordUtils.plain('${day['workflowStatus'] ?? ''}');
     final thumb = day['thumbUrl'] as String?;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.divider))),
       child: GlassCard(
         onTap: onTap,
         child: Row(children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(4),
             child: SizedBox(
               width: 56, height: 56,
               child: thumb != null
-                  ? Image.network(thumb, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _thumbIcon())
+                  ? Image.network(thumb, fit: BoxFit.cover, cacheWidth: 168, errorBuilder: (_, __, ___) => _thumbIcon())
                   : _thumbIcon(),
             ),
           ),
@@ -167,7 +182,7 @@ class _DayTile extends StatelessWidget {
                   if (day['dprNo'] != null) day['dprNo'],
                   '${day['photoCount'] ?? 0} photo(s)',
                   if (day['manpowerTotal'] != null) '${day['manpowerTotal']} workers',
-                ].join(' · '),
+                ].join(', '),
                 style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
               ),
               if ((day['summary'] ?? '').toString().isNotEmpty)
@@ -346,12 +361,12 @@ class _DprDayScreenState extends State<DprDayScreen> {
       backgroundColor: AppColors.bg,
       appBar: PPAppBar(
         title: _longDay(widget.day),
-        subtitle: r == null ? 'Daily Progress Report' : '${r['dprNo']} · ${'${r['workflowStatus']}'.replaceAll('_', ' ')}',
+        subtitle: r == null ? 'Daily Progress Report' : '${r['dprNo']}, ${RecordUtils.plain('${r['workflowStatus']}')}',
         actions: [
           if (r != null && r['uuid'] != null)
             IconButton(
               tooltip: 'View PDF',
-              icon: const Icon(Icons.picture_as_pdf_rounded, color: Colors.white),
+              icon: const Icon(Icons.picture_as_pdf_outlined, color: Colors.white),
               onPressed: () => openDocumentView(context, widget.module, r, title: 'DPR ${r['dprNo']}'),
             ),
         ],
@@ -361,22 +376,25 @@ class _DprDayScreenState extends State<DprDayScreen> {
               backgroundColor: AppColors.accent,
               foregroundColor: AppColors.onAccent,
               onPressed: _openCamera,
-              icon: const Icon(Icons.photo_camera_rounded),
+              icon: const Icon(Icons.photo_camera_outlined),
               label: const Text('Take photos'),
             )
           : null,
       body: _data == null
-          ? Center(child: _error != null ? Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)) : const CircularProgressIndicator())
+          ? Center(child: _error != null ? Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)) : const EdoxLoader())
           : RefreshIndicator(
               onRefresh: _load,
               child: ListenableBuilder(
                 listenable: DprQueue.instance,
-                builder: (context, _) => ListView(
-                  padding: const EdgeInsets.only(top: 12, bottom: 100),
-                  children: [
-                    if (_savedAt != null) SavedCopyNote(savedAt: _savedAt!),
-                    _photosCard(),
-                    _reportCard(),
+                builder: (context, _) => CustomScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    if (_savedAt != null) SliverToBoxAdapter(child: SavedCopyNote(savedAt: _savedAt!)),
+                    SliverToBoxAdapter(child: _photosCard()),
+                    _photoGrid(),
+                    const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                    SliverToBoxAdapter(child: _reportCard()),
+                    const SliverToBoxAdapter(child: SizedBox(height: 100)),
                   ],
                 ),
               ),
@@ -390,6 +408,8 @@ class _DprDayScreenState extends State<DprDayScreen> {
     final site = _data?['site'] as Map? ?? {};
     return SectionCard(
       title: 'Site photos (${photos.length + queued.length})',
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (site['latitude'] == null)
           Padding(
@@ -405,34 +425,45 @@ class _DprDayScreenState extends State<DprDayScreen> {
               style: TextStyle(color: AppColors.textSecondary),
             ),
           ),
-        GridView.count(
-          crossAxisCount: 3,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 6,
-          crossAxisSpacing: 6,
-          children: [
-            for (final q in queued)
-              Stack(fit: StackFit.expand, children: [
-                ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.file(File(q.filePath), fit: BoxFit.cover)),
+      ]),
+    );
+  }
+
+  /// Built as you scroll: a busy day can hold a hundred photos.
+  Widget _photoGrid() {
+    final queued = DprQueue.instance.forDay(_project, widget.day);
+    final photos = _photos;
+    return DecoratedSliver(
+      decoration: BoxDecoration(color: AppColors.bgCard),
+      sliver: SliverPadding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, queued.isEmpty && photos.isEmpty ? 0 : 16),
+        sliver: SliverGrid.builder(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisSpacing: 4, crossAxisSpacing: 4),
+          itemCount: queued.length + photos.length,
+          itemBuilder: (_, i) {
+            if (i >= queued.length) {
+              final p = photos[i - queued.length];
+              return _PhotoThumb(photo: p, onTap: () => _openPhoto(p));
+            }
+            final q = queued[i];
+            return Stack(fit: StackFit.expand, children: [
+                ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.file(File(q.filePath), fit: BoxFit.cover, cacheWidth: 360)),
                 Positioned(
                   left: 0, right: 0, bottom: 0,
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 3),
                     decoration: const BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.vertical(bottom: Radius.circular(8))),
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Icon(DprQueue.instance.flushing ? Icons.cloud_upload_rounded : Icons.schedule_rounded, size: 12, color: Colors.white),
+                      Icon(DprQueue.instance.flushing ? Icons.cloud_upload_outlined : Icons.schedule_outlined, size: 12, color: Colors.white),
                       const SizedBox(width: 3),
                       Text(DprQueue.instance.flushing ? 'Uploading' : 'Waiting', style: const TextStyle(color: Colors.white, fontSize: 10.5)),
                     ]),
                   ),
                 ),
-              ]),
-            for (final p in photos) _PhotoThumb(photo: p, onTap: () => _openPhoto(p)),
-          ],
+              ]);
+          },
         ),
-        const SizedBox(height: 8),
-      ]),
+      ),
     );
   }
 
@@ -443,7 +474,7 @@ class _DprDayScreenState extends State<DprDayScreen> {
     final muted = TextStyle(color: AppColors.textSecondary, fontSize: 12.5);
     Widget head(String t) => Padding(
           padding: const EdgeInsets.only(top: 10, bottom: 4),
-          child: Text(t.toUpperCase(), style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.4)),
+          child: Text(t, style: AppText.title.copyWith(fontSize: 14)),
         );
 
     final buttons = <Widget>[
@@ -454,7 +485,7 @@ class _DprDayScreenState extends State<DprDayScreen> {
               : () => _act(r == null ? 'Report written' : 'Report rewritten',
                   () => ApiService.instance.post('$_base/generate', body: {'projectCode': _project, 'date': widget.day}),
                   confirm: r?['edited'] == true ? 'Write the report again with AI? Edits made on the web will be replaced.' : null),
-          icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+          icon: const Icon(Icons.auto_awesome_outlined, size: 18),
           label: Text(r == null ? 'Write report with AI' : 'Rewrite with AI'),
         ),
       if (_canEdit && r != null && ['Draft', 'Reback'].contains(r['workflowStatus']))
@@ -464,18 +495,18 @@ class _DprDayScreenState extends State<DprDayScreen> {
               ? null
               : () => _act('Submitted', () => ApiService.instance.post('$_base/submit/${r['id']}'),
                   confirm: 'Submit this report for approval? It can\'t be changed after that.'),
-          icon: const Icon(Icons.send_rounded, size: 18),
+          icon: const Icon(Icons.send, size: 18),
           label: const Text('Submit'),
         ),
       if (_pendingForMe && r != null) ...[
         FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+          style: FilledButton.styleFrom(backgroundColor: AppColors.success),
           onPressed: _busy ? null : () => _act('Approved', () => ApiService.instance.post('$_base/approve/${r['id']}', body: {})),
-          icon: const Icon(Icons.check_rounded, size: 18),
+          icon: const Icon(Icons.check, size: 18),
           label: const Text('Approve'),
         ),
         OutlinedButton(onPressed: _busy ? null : () => _sendBack(false), child: const Text('Send back')),
-        TextButton(onPressed: _busy ? null : () => _sendBack(true), child: Text('Reject', style: TextStyle(color: Colors.red.shade700))),
+        TextButton(onPressed: _busy ? null : () => _sendBack(true), child: Text('Reject', style: TextStyle(color: AppColors.danger))),
       ],
     ];
 
@@ -519,17 +550,17 @@ class _DprDayScreenState extends State<DprDayScreen> {
           [
             'Total ${mp['total'] ?? r['manpowerTotal'] ?? '—'}',
             for (final m in (mp['by_category'] as List? ?? []).whereType<Map>()) '${m['category']} ${m['count']}',
-          ].join(' · '),
+          ].join(', '),
           style: txt,
         ),
         if ((mp['note'] ?? '').toString().isNotEmpty) Text('${mp['note']}', style: muted),
         if ((r['weather'] ?? '').toString().isNotEmpty) ...[head('Weather'), Text('${r['weather']}', style: txt)],
-        if (issues.isNotEmpty) ...[head('Issues'), for (final s in issues) Text('• $s', style: txt)],
+        if (issues.isNotEmpty) ...[head('Issues'), for (final s in issues) Text('– $s', style: txt)],
         if (safety.isNotEmpty) head('Safety'),
         for (final s in safety)
           Padding(
             padding: const EdgeInsets.only(bottom: 3),
-            child: Text('${'${s['severity']}'.toUpperCase()} — ${s['issue']}',
+            child: Text('${RecordUtils.plain('${s['severity']}')}: ${s['issue']}',
                 style: TextStyle(color: _sevColor('${s['severity']}'), fontSize: 13, fontWeight: FontWeight.w600)),
           ),
         if ((r['remarks'] ?? '').toString().isNotEmpty) ...[head("Engineer's remarks"), Text('${r['remarks']}', style: txt)],
@@ -559,13 +590,13 @@ class _PhotoThumb extends StatelessWidget {
       child: Stack(fit: StackFit.expand, children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: Image.network('${photo['thumbUrl'] ?? photo['fileUrl']}', fit: BoxFit.cover,
+          child: Image.network('${photo['thumbUrl'] ?? photo['fileUrl']}', fit: BoxFit.cover, cacheWidth: 360,
               errorBuilder: (_, __, ___) => Container(color: AppColors.inputFill, child: Icon(Icons.broken_image_outlined, color: AppColors.textMuted))),
         ),
         if (high || issues.isNotEmpty)
-          Positioned(right: 4, top: 4, child: Icon(Icons.warning_amber_rounded, size: 18, color: high ? Colors.redAccent : Colors.orangeAccent)),
+          Positioned(right: 4, top: 4, child: Icon(Icons.warning_amber_outlined, size: 18, color: high ? Colors.redAccent : Colors.orangeAccent)),
         if (photo['onSite'] == false || photo['isMockLocation'] == true)
-          const Positioned(left: 4, top: 4, child: Icon(Icons.wrong_location_rounded, size: 18, color: Colors.orangeAccent)),
+          const Positioned(left: 4, top: 4, child: Icon(Icons.wrong_location_outlined, size: 18, color: Colors.orangeAccent)),
         if (reading)
           const Positioned(left: 4, bottom: 4, child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
       ]),
@@ -584,7 +615,7 @@ class _PhotoSheet extends StatelessWidget {
     final muted = TextStyle(color: AppColors.textSecondary, fontSize: 12.5);
     final checks = <String>[
       photo['source'] == 'camera' ? 'App camera' : 'Uploaded',
-      if (photo['isMockLocation'] == true) 'FAKE GPS',
+      if (photo['isMockLocation'] == true) 'Fake GPS',
       if (photo['onSite'] == true) 'On site',
       if (photo['onSite'] == false) 'Off-site (${photo['distanceM']} m)',
       if (photo['timeVerified'] != true) photo['timeSource'] == 'exif' ? 'Time from photo' : 'Upload time',
@@ -596,12 +627,12 @@ class _PhotoSheet extends StatelessWidget {
         maxChildSize: 0.95,
         builder: (_, scroll) => ListView(controller: scroll, padding: const EdgeInsets.all(14), children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: InteractiveViewer(child: Image.network('${photo['fileUrl']}', fit: BoxFit.contain)),
+            borderRadius: BorderRadius.circular(8),
+            child: InteractiveViewer(child: Image.network('${photo['fileUrl']}', fit: BoxFit.contain, cacheWidth: 1600)),
           ),
           const SizedBox(height: 10),
           Text('${ai['activity'] ?? 'Site photo'}', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
-          Text('${photo['takenAt'] ?? ''} · ${photo['uploadedBy'] ?? ''}', style: muted),
+          Text('${photo['takenAt'] ?? ''}, ${photo['uploadedBy'] ?? ''}', style: muted),
           const SizedBox(height: 6),
           Wrap(spacing: 6, runSpacing: 6, children: [for (final c in checks) StatusBadge(c)]),
           const SizedBox(height: 8),
@@ -616,7 +647,7 @@ class _PhotoSheet extends StatelessWidget {
             for (final s in (ai['safety_issues'] as List? ?? []).whereType<Map>())
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text('${'${s['severity']}'.toUpperCase()} — ${s['issue']}',
+                child: Text('${RecordUtils.plain('${s['severity']}')}: ${s['issue']}',
                     style: TextStyle(color: _sevColor('${s['severity']}'), fontWeight: FontWeight.w600)),
               ),
             const SizedBox(height: 4),

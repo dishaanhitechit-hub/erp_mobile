@@ -9,9 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../config/api.dart';
 import '../../config/module_registry.dart';
-import '../../services/api_service.dart';
 import '../../services/record_utils.dart';
-import '../../theme/app_theme.dart';
 import '../../widgets/pp_widgets.dart';
 
 /// Web print pages (erp-frontend/src/app/print/<route>/[uuid]) per module key.
@@ -25,7 +23,10 @@ const printRoutes = <String, String>{
   'service_received_note': 'srn',
   'batching_plant': 'batching-plant',
   'bill_receive_register': 'brr',
-  'payment_request': 'brb',
+  'payment_request': 'payment-request',
+  'transit_request': 'transit-request',
+  'delivery_challan': 'delivery-challan',
+  'logistics_bill_register': 'logistics-bill',
   'sale_order': 'og-sale-order',
   'budget_master': 'budget',
   'sale_claim_bill': 'sale-claim-bill',
@@ -33,13 +34,18 @@ const printRoutes = <String, String>{
   'uncertified_statement': 'uncertified-statement',
   'sale': 'sale-bill',
   'purchases': 'purchase-bill',
-  'receipt': 'sale-receipt-billing',
-  'payment': 'payment',
+  'receipt_billing': 'sale-receipt-billing',
+  'payment_list': 'payment',
   'contra': 'contra-entry',
   'debit_note': 'debit-note',
   'credit_note': 'credit-note',
-  'journal': 'journal-entry',
-  'petty_cash': 'petty-cash-docket',
+  'journal_entry': 'journal-entry',
+  'journal_voucher': 'journal-voucher',
+  'petty_cash_docket': 'petty-cash-docket',
+  'petty_cash_budget': 'petty-cash-budget',
+  'offer_letter': 'hr-letter',
+  'appointment_letter': 'hr-letter',
+  'employee_fnf': 'fnf',
   'daily_progress_report': 'dpr',
 };
 
@@ -80,85 +86,8 @@ String _fileName(String title) => '${title.replaceAll(RegExp(r'[^A-Za-z0-9_-]+')
 //  Web print page in a WebView — exactly what the web frontend prints.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Entries of every module with a web print page open straight in that page
-/// (fit to the screen, pinch to zoom). Modules without one keep the detail screen.
+/// Modules whose records have a printable page on the web ("View document").
 bool opensInPrint(ErpModule m) => printRoutes.containsKey(m.key);
-
-/// One entry shown as its web print page. Loads the record first when the list
-/// row doesn't carry the print id (uuid). "Details" still opens the old screen.
-class RecordPrintScreen extends StatefulWidget {
-  final ErpModule module;
-  final Map<String, dynamic> record;
-  final Widget Function() detailsScreen;
-  const RecordPrintScreen({super.key, required this.module, required this.record, required this.detailsScreen});
-
-  @override
-  State<RecordPrintScreen> createState() => _RecordPrintScreenState();
-}
-
-class _RecordPrintScreenState extends State<RecordPrintScreen> {
-  Map<String, dynamic>? _data;
-  String? _error;
-
-  ErpModule get m => widget.module;
-
-  String get _title {
-    final d = _data ?? widget.record;
-    final tk = RecordUtils.titleKey(d, m.titleKey);
-    return tk == null ? m.title : '${m.title} ${RecordUtils.text(d, tk)}';
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (_uuidOf(widget.record) != null || m.detail == null) {
-      setState(() => _data = widget.record);
-      return;
-    }
-    try {
-      final d = await ApiService.instance.get('${m.detail}/${widget.record[m.idKey]}', projectScoped: false);
-      final row = d is List && d.isNotEmpty ? d.first : d;
-      if (!mounted) return;
-      setState(() => _data = row is Map ? {...widget.record, ...Map<String, dynamic>.from(row)} : widget.record);
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    }
-  }
-
-  void _openDetails() => Navigator.push(context, MaterialPageRoute(builder: (_) => widget.detailsScreen()));
-
-  @override
-  Widget build(BuildContext context) {
-    final detailsBtn = IconButton(
-      tooltip: 'Details',
-      icon: const Icon(Icons.list_alt_rounded, color: Colors.white),
-      onPressed: _openDetails,
-    );
-    final data = _data;
-    final url = data == null ? null : webPrintUrl(m, data);
-    if (url != null) {
-      return WebPrintScreen(url: url, title: _title, module: m, data: data!, extraActions: [detailsBtn]);
-    }
-    // Loaded, but this entry has no print id (an old record not yet given one
-    // on the server): show the details straight away instead of an empty page.
-    if (data != null && _error == null) return widget.detailsScreen();
-    return Scaffold(
-      appBar: PPAppBar(title: _title, subtitle: 'Document view', actions: [detailsBtn]),
-      body: data == null && _error == null
-          ? const Center(child: CircularProgressIndicator())
-          : EmptyState(
-              icon: Icons.description_outlined,
-              title: 'Could not open this entry',
-              message: _error,
-              action: FilledButton(onPressed: _openDetails, child: const Text('Open details')),
-            ),
-    );
-  }
-}
 
 class WebPrintScreen extends StatefulWidget {
   final String url, title;
@@ -209,6 +138,7 @@ class _WebPrintScreenState extends State<WebPrintScreen> {
     _web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFFE5E7EB))
+      ..setOverScrollMode(WebViewOverScrollMode.never)
       ..addJavaScriptChannel('ErpPrint', onMessageReceived: (_) => _makePdf())
       ..addJavaScriptChannel('ErpPdf', onMessageReceived: _onPdfChunk)
       ..setNavigationDelegate(NavigationDelegate(
@@ -315,7 +245,7 @@ class _WebPrintScreenState extends State<WebPrintScreen> {
           ...widget.extraActions,
           IconButton(
             tooltip: 'Reload',
-            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+            icon: const Icon(Icons.refresh, color: Colors.white),
             onPressed: () {
               setState(() => _failed = false);
               _web.reload();
@@ -326,21 +256,16 @@ class _WebPrintScreenState extends State<WebPrintScreen> {
             onPressed: _failed || _progress < 100 || _making ? null : _makePdf,
             icon: _making
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.picture_as_pdf_rounded, color: Colors.white),
+                : const Icon(Icons.ios_share, color: Colors.white),
           ),
         ],
       ),
       body: _failed
           ? EmptyState(
-              icon: Icons.cloud_off_rounded,
+              icon: Icons.cloud_off_outlined,
               title: 'Document needs internet',
               message: 'The printable page is loaded from the ERP server. You can still open a basic PDF made from the saved data.',
-              action: FilledButton.icon(
-                onPressed: _openBasic,
-                style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-                icon: const Icon(Icons.picture_as_pdf_rounded),
-                label: const Text('Open basic PDF'),
-              ),
+              action: FilledButton(onPressed: _openBasic, child: const Text('Open basic PDF')),
             )
           : Stack(children: [
               WebViewWidget(controller: _web),
@@ -412,7 +337,7 @@ Future<Uint8List?> _loadLogo() async {
 
 Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String title) async {
   final logo = await _loadLogo();
-  final doc = pw.Document(title: title, author: 'PRAX ERP');
+  final doc = pw.Document(title: title, author: 'Edox');
   const ink = PdfColor.fromInt(0xFF1F2937);
   const muted = PdfColor.fromInt(0xFF6B7280);
   const line = PdfColor.fromInt(0xFFD1D5DB);
@@ -423,7 +348,7 @@ Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String 
   final lists = <MapEntry<String, List>>[];
   void split(Map<String, dynamic> d) {
     for (final e in d.entries) {
-      if (RecordUtils.isInternal(e.key)) continue;
+      if (RecordUtils.isNoise(e.key)) continue;
       final v = e.value;
       if (v is Map) {
         if (v.isNotEmpty) maps.add(MapEntry(e.key, v));
@@ -474,7 +399,7 @@ Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String 
     final cols = <String>[];
     for (final r in maps) {
       for (final e in r.entries) {
-        if (!RecordUtils.isInternal(e.key) && e.value is! Map && e.value is! List && !cols.contains(e.key)) cols.add(e.key);
+        if (!RecordUtils.isNoise(e.key) && e.value is! Map && e.value is! List && !cols.contains(e.key)) cols.add(e.key);
       }
     }
     final shown = cols.take(8).toList();
@@ -515,7 +440,7 @@ Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String 
       pw.Divider(color: line, thickness: 0.8),
     ]),
     footer: (ctx) => pw.Row(children: [
-      pw.Text('Generated from PRAX ERP mobile on $stamp', style: const pw.TextStyle(fontSize: 7, color: muted)),
+      pw.Text('Generated from Edox mobile on $stamp', style: const pw.TextStyle(fontSize: 7, color: muted)),
       pw.Spacer(),
       pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 7, color: muted)),
     ]),
@@ -525,7 +450,7 @@ Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String 
         section(RecordUtils.humanize(e.key)),
         kvGrid([
           for (final x in Map<String, dynamic>.from(e.value).entries)
-            if (!RecordUtils.isInternal(x.key) && x.value is! Map && x.value is! List && x.value != null) x,
+            if (!RecordUtils.isNoise(x.key) && x.value is! Map && x.value is! List && x.value != null) x,
         ]),
       ],
       for (final e in lists) ...[section('${RecordUtils.humanize(e.key)} (${e.value.length})'), table(e.value)],

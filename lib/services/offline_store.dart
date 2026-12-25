@@ -5,6 +5,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'json_worker.dart';
 
 /// A saved server response.
 class CachedEntry {
@@ -48,15 +49,39 @@ class OfflineStore {
 
   Future<void> put(String key, dynamic data) async {
     final entry = CachedEntry(DateTime.now(), data);
-    _mem[key] = entry;
-    if (_mem.length > 200) _mem.remove(_mem.keys.first);
+    _remember(key, entry);
     final dir = await _folder();
     if (dir == null) return;
     try {
       final tmp = File('${dir.path}/${_name(key)}.tmp');
-      await tmp.writeAsString(jsonEncode({'k': key, 't': entry.savedAt.millisecondsSinceEpoch, 'd': data}), flush: true);
+      final doc = {'k': key, 't': entry.savedAt.millisecondsSinceEpoch, 'd': data};
+      await tmp.writeAsString(jsonEncode(doc));
       await tmp.rename('${dir.path}/${_name(key)}');
     } catch (_) {}
+  }
+
+  /// Keeps the server's answer exactly as it came: nothing is packed again, the
+  /// bytes only go to the file. [data] is what the app made of it; [page] when
+  /// that includes the paging.
+  Future<void> putRaw(String key, Uint8List raw, dynamic data, {bool page = false}) async {
+    final now = DateTime.now();
+    _mem.remove(key);
+    if (raw.length < 256 * 1024) _remember(key, CachedEntry(now, data)); // big lists stay on disk only
+    final dir = await _folder();
+    if (dir == null) return;
+    try {
+      final tmp = File('${dir.path}/${_name(key)}.tmp'), out = tmp.openWrite();
+      out.write('{"k":${jsonEncode(key)},"t":${now.millisecondsSinceEpoch},"p":$page,"w":');
+      out.add(raw);
+      out.write('}');
+      await out.close();
+      await tmp.rename('${dir.path}/${_name(key)}');
+    } catch (_) {}
+  }
+
+  void _remember(String key, CachedEntry e) {
+    _mem[key] = e;
+    if (_mem.length > 60) _mem.remove(_mem.keys.first);
   }
 
   Future<CachedEntry?> get(String key) async {
@@ -67,14 +92,38 @@ class OfflineStore {
     try {
       final f = File('${dir.path}/${_name(key)}');
       if (!await f.exists()) return null;
-      final j = jsonDecode(await f.readAsString());
+      final j = await JsonWorker.decode(await f.readAsBytes());
       if (j is! Map || j['k'] != key) return null;
-      final e = CachedEntry(DateTime.fromMillisecondsSinceEpoch(j['t'] as int), j['d']);
-      _mem[key] = e;
+      final w = j['w'];
+      final data = !j.containsKey('w') ? j['d'] : j['p'] == true ? w : w is Map && w.containsKey('data') ? w['data'] : w;
+      final e = CachedEntry(DateTime.fromMillisecondsSinceEpoch(j['t'] as int), data);
+      _remember(key, e);
       return e;
     } catch (_) {
       return null;
     }
+  }
+
+  /// Drops copies nobody refreshed for [maxAge], then the oldest ones until
+  /// the rest fits in [maxBytes].
+  Future<void> prune({Duration maxAge = const Duration(days: 60), int maxBytes = 150 << 20}) async {
+    final dir = await _folder();
+    if (dir == null) return;
+    try {
+      final files = <(File, DateTime, int)>[];
+      await for (final f in dir.list()) {
+        if (f is! File) continue;
+        final s = await f.stat();
+        files.add((f, s.modified, s.size));
+      }
+      files.sort((a, b) => b.$2.compareTo(a.$2)); // newest first
+      final cut = DateTime.now().subtract(maxAge);
+      var kept = 0;
+      for (final (f, at, size) in files) {
+        kept += size;
+        if (at.isBefore(cut) || kept > maxBytes) await f.delete();
+      }
+    } catch (_) {}
   }
 
   /// Number of saved responses and their size on disk.

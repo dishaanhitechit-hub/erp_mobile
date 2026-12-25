@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../services/api_service.dart';
 import '../../services/comm_api.dart';
 import '../../services/comm_notifier.dart';
+import '../../services/pins.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/paged_rows.dart';
 import '../../widgets/pp_widgets.dart';
+import '../common/notification_links.dart';
 import '../common/session.dart';
 import '../../services/call_service.dart';
 import 'chat_screen.dart';
@@ -12,62 +17,65 @@ import 'people_picker.dart';
 
 /// Communication tab — Chats, Pings, Alerts and Notices, same data as the
 /// web ERP's communication panel.
-class CommScreen extends StatelessWidget {
+class CommScreen extends StatefulWidget {
   const CommScreen({super.key});
+  @override
+  State<CommScreen> createState() => _CommScreenState();
+}
+
+class _CommScreenState extends State<CommScreen> with SingleTickerProviderStateMixin {
+  late final _tabs = TabController(length: 5, vsync: this, initialIndex: CommNotifier.instance.commTab.value ?? 0);
+
+  @override
+  void initState() {
+    super.initState();
+    CommNotifier.instance.commTab.addListener(_goTo);
+  }
+
+  @override
+  void dispose() {
+    CommNotifier.instance.commTab.removeListener(_goTo);
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  void _goTo() {
+    final t = CommNotifier.instance.commTab.value;
+    if (t != null) _tabs.animateTo(t);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 5,
-      child: Column(
-        children: [
-          Container(
-            decoration: BoxDecoration(gradient: AppTheme.headerGradient),
-            padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
-            child: Column(children: [
-              const SizedBox(
-                height: 52,
-                child: Row(children: [
-                  SizedBox(width: 16),
-                  Text('Communication', style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700)),
-                ]),
-              ),
-              ListenableBuilder(
-                listenable: CommNotifier.instance,
-                builder: (_, __) {
-                  final n = CommNotifier.instance;
-                  return TabBar(
-                    indicatorColor: Colors.white,
-                    indicatorWeight: 3,
-                    labelColor: Colors.white,
-                    unselectedLabelColor: Colors.white60,
-                    dividerColor: Colors.transparent,
-                    labelPadding: EdgeInsets.zero,
-                    labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                    tabs: [
-                      _tab('Chats', n.unreadChats),
-                      _tab('Calls', 0),
-                      _tab('Pings', n.unreadPings),
-                      _tab('Alerts', n.unreadAlerts),
-                      _tab('Notices', 0),
-                    ],
-                  );
-                },
-              ),
-            ]),
+    return Column(
+      children: [
+        const PPAppBar(title: 'Communication'),
+        Material(
+          color: AppColors.bgCard,
+          child: ListenableBuilder(
+            listenable: CommNotifier.instance,
+            builder: (_, __) {
+              final n = CommNotifier.instance;
+              return TabBar(controller: _tabs, labelPadding: EdgeInsets.zero, tabs: [
+                _tab('Chats', n.unreadChats),
+                _tab('Calls', 0),
+                _tab('Pings', n.unreadPings),
+                _tab('Alerts', n.unreadAlerts),
+                _tab('Notices', 0),
+              ]);
+            },
           ),
-          const Expanded(
-            child: TabBarView(children: [_ChatsTab(), _CallsTab(), _PingsTab(), _AlertsTab(), _NoticesTab()]),
-          ),
-        ],
-      ),
+        ),
+        Expanded(
+          child: TabBarView(controller: _tabs, children: const [_ChatsTab(), _CallsTab(), _PingsTab(), _AlertsTab(), _NoticesTab()]),
+        ),
+      ],
     );
   }
 
   static Widget _tab(String label, int count) => Tab(
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Text(label),
-          if (count > 0) ...[const SizedBox(width: 5), CountBadge(count: count, light: true)],
+          if (count > 0) ...[const SizedBox(width: 5), CountBadge(count: count)],
         ]),
       );
 }
@@ -83,12 +91,12 @@ class CountBadge extends StatelessWidget {
         constraints: const BoxConstraints(minWidth: 18),
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
         decoration: BoxDecoration(
-          color: light ? Colors.white : Colors.red,
-          borderRadius: BorderRadius.circular(10),
+          color: light ? Colors.white : AppColors.danger,
+          borderRadius: BorderRadius.circular(8),
         ),
         child: Text(count > 99 ? '99+' : '$count',
             textAlign: TextAlign.center,
-            style: TextStyle(color: light ? AppColors.accent : Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+            style: TextStyle(color: light ? AppColors.accent : Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
       );
 }
 
@@ -131,12 +139,12 @@ abstract class _LoaderState<T extends StatefulWidget, D> extends State<T> with A
   }
 
   Widget wrap(Widget Function(D data) builder, {required IconData emptyIcon, required String emptyTitle, bool Function(D)? isEmpty}) {
-    if (loading && data == null) return Center(child: CircularProgressIndicator(color: AppColors.accent));
+    if (loading && data == null) return const SkeletonRows(rows: 10, rowHeight: 72);
     Widget child;
     if (error != null && data == null) {
       child = ListView(children: [
         const SizedBox(height: 60),
-        EmptyState(icon: Icons.cloud_off_rounded, title: 'Could not load', message: error),
+        EmptyState(icon: Icons.cloud_off_outlined, title: 'Could not load', message: error),
       ]);
     } else if (isEmpty?.call(data as D) ?? false) {
       child = ListView(children: [const SizedBox(height: 60), EmptyState(icon: emptyIcon, title: emptyTitle)]);
@@ -181,7 +189,7 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
       builder: (s) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
-            leading: Icon(Icons.person_rounded, color: AppColors.accent),
+            leading: Icon(Icons.person_outlined, color: AppColors.accent),
             title: const Text('New chat'),
             onTap: () {
               Navigator.pop(s);
@@ -189,7 +197,7 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
             },
           ),
           ListTile(
-            leading: Icon(Icons.group_add_rounded, color: AppColors.accent),
+            leading: Icon(Icons.group_add_outlined, color: AppColors.accent),
             title: const Text('New group'),
             onTap: () {
               Navigator.pop(s);
@@ -207,27 +215,27 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
   }
 
   Widget _invitesCard() => Card(
-        margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+        margin: const EdgeInsets.fromLTRB(16, 10, 16, 6),
         color: AppColors.accent.withValues(alpha: 0.08),
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         child: Column(children: [
           for (final inv in _invites)
             ListTile(
-              leading: const PersonAvatar(name: 'G', icon: Icons.group_add_rounded),
+              leading: const PersonAvatar(name: 'G', icon: Icons.group_add_outlined),
               title: Text('${inv['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text('${inv['invitedBy'] ?? 'Someone'} invited you • ${inv['memberCount'] ?? 0} members',
+              subtitle: Text('${inv['invitedBy'] ?? 'Someone'} invited you, ${inv['memberCount'] ?? 0} members',
                   style: const TextStyle(fontSize: 12)),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
                   tooltip: 'Decline',
                   onPressed: () => _respond(inv, false),
-                  icon: const Icon(Icons.close_rounded, color: Colors.red),
+                  icon: Icon(Icons.close, color: AppColors.danger),
                 ),
                 IconButton(
                   tooltip: 'Join',
                   onPressed: () => _respond(inv, true),
-                  icon: const Icon(Icons.check_circle_rounded, color: Colors.green),
+                  icon: Icon(Icons.check_circle, color: AppColors.success),
                 ),
               ]),
             ),
@@ -261,6 +269,27 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
     load();
   }
 
+  Future<void> _chatMenu(String id, String name) async {
+    HapticFeedback.mediumImpact();
+    final pinned = Pins.chats.has(id);
+    final yes = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const SheetHandle(),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 8), child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.heading)),
+          ListTile(
+            leading: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined, color: AppColors.accent),
+            title: Text(pinned ? 'Unpin chat' : 'Pin to top'),
+            onTap: () => Navigator.pop(c, true),
+          ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (yes == true && mounted) await togglePin(context, Pins.chats, id, name, 'the top');
+  }
+
   Future<void> _newChat() async {
     final p = await pickPerson(context, title: 'New chat');
     if (p == null || !mounted) return;
@@ -284,10 +313,14 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
         child: const Icon(Icons.edit_square, color: Colors.white),
       ),
       body: wrap(
-        (convs) => ListView.separated(
-          padding: const EdgeInsets.only(top: 6, bottom: 90),
+        (all) => ValueListenableBuilder(
+          valueListenable: Pins.chats,
+          builder: (context, _, __) {
+        final convs = Pins.chats.first(all, (c) => '${c['conversationId']}');
+        return ListView.separated(
+          padding: const EdgeInsets.only(bottom: 90),
           itemCount: convs.length + (_invites.isEmpty ? 0 : 1),
-          separatorBuilder: (_, __) => const Divider(height: 1, indent: 76),
+          separatorBuilder: (_, __) => const RowLine(indent: 74),
           itemBuilder: (_, idx) {
             if (_invites.isNotEmpty && idx == 0) return _invitesCard();
             final i = _invites.isEmpty ? idx : idx - 1;
@@ -297,21 +330,25 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
             final last = c['lastMessage'];
             final unread = (c['unreadCount'] as num? ?? 0).toInt();
             final preview = last is Map
-                ? '${type != 'direct' && last['senderName'] != null ? '${last['senderName']}: ' : ''}${last['content'] ?? '📎 Attachment'}'
+                ? '${type != 'direct' && last['senderName'] != null ? '${last['senderName']}: ' : ''}${last['content'] ?? 'Attachment'}'
                 : 'No messages yet';
+            final pinned = Pins.chats.has('${c['conversationId']}');
             return ListTile(
+              key: ValueKey(c['conversationId']),
+              tileColor: AppColors.bgCard,
+              onLongPress: () => _chatMenu('${c['conversationId']}', name),
               onTap: () => _open(c['conversationId'] as int, name,
                   subtitle: type == 'context' ? '${c['contextModule'] ?? ''} ${c['contextRecordRef'] ?? ''}'.trim() : null),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               leading: PersonAvatar(
                 name: name,
-                colorIndex: i,
-                icon: type == 'group' ? Icons.groups_rounded : (type == 'context' ? Icons.description_rounded : null),
+                colorIndex: (c['conversationId'] as num).toInt(), // the colour stays when the order changes
+                icon: type == 'group' ? Icons.groups_outlined : (type == 'context' ? Icons.description_outlined : null),
               ),
               title: Row(children: [
                 Expanded(
                   child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, color: AppColors.textPrimary)),
+                      style: TextStyle(fontWeight: unread > 0 ? FontWeight.w700 : FontWeight.w600, color: AppColors.textPrimary)),
                 ),
                 Text(CommApi.shortTime(last is Map ? last['sentAt'] as String? : c['updatedAt'] as String?),
                     style: TextStyle(fontSize: 11.5, color: unread > 0 ? AppColors.accent : AppColors.textMuted)),
@@ -319,19 +356,22 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
               subtitle: Row(children: [
                 if (c['isMuted'] == true) Padding(
                   padding: const EdgeInsets.only(right: 4),
-                  child: Icon(Icons.volume_off_rounded, size: 14, color: AppColors.textMuted),
+                  child: Icon(Icons.volume_off_outlined, size: 14, color: AppColors.textMuted),
                 ),
                 Expanded(
                   child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: unread > 0 ? AppColors.textPrimary : AppColors.textSecondary, fontSize: 13)),
                 ),
-                if (unread > 0) CountBadge(count: unread),
+                if (pinned) Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.push_pin, size: 14, color: AppColors.textMuted)),
+                if (unread > 0) Padding(padding: const EdgeInsets.only(left: 6), child: CountBadge(count: unread)),
               ]),
             );
           },
+        );
+          },
         ),
         emptyIcon: Icons.forum_outlined,
-        emptyTitle: 'No chats yet — tap ✎ to start one',
+        emptyTitle: 'No chats yet',
         isEmpty: (d) => d.isEmpty && _invites.isEmpty,
       ),
     );
@@ -378,7 +418,7 @@ class _CallsTabState extends _LoaderState<_CallsTab, List<Map<String, dynamic>>>
           heroTag: 'newVideoCall',
           backgroundColor: AppColors.bgCard,
           onPressed: () => _newCall(true),
-          child: Icon(Icons.videocam_rounded, color: AppColors.accent),
+          child: Icon(Icons.videocam_outlined, color: AppColors.accent),
         ),
         const SizedBox(height: 10),
         FloatingActionButton(
@@ -390,9 +430,9 @@ class _CallsTabState extends _LoaderState<_CallsTab, List<Map<String, dynamic>>>
       ]),
       body: wrap(
         (calls) => ListView.separated(
-          padding: const EdgeInsets.only(top: 6, bottom: 140),
+          padding: const EdgeInsets.only(bottom: 140),
           itemCount: calls.length,
-          separatorBuilder: (_, __) => const Divider(height: 1, indent: 76),
+          separatorBuilder: (_, __) => const RowLine(indent: 74),
           itemBuilder: (_, i) {
             final c = calls[i];
             final others = _others(c);
@@ -402,23 +442,24 @@ class _CallsTabState extends _LoaderState<_CallsTab, List<Map<String, dynamic>>>
             final missed = !outgoing && ['missed', 'declined', 'ringing'].contains(mine?['state']);
             final names = others.map((p) => '${p['userName'] ?? ''}').join(', ');
             final secs = (c['durationSeconds'] as num?)?.toInt() ?? 0;
-            final dur = secs > 0 && !missed ? ' • ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}' : '';
+            final dur = secs > 0 && !missed ? ', ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}' : '';
             return ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+              tileColor: AppColors.bgCard,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
               leading: PersonAvatar(
                 name: names,
                 colorIndex: i,
-                icon: others.length > 1 ? Icons.groups_rounded : null,
+                icon: others.length > 1 ? Icons.groups_outlined : null,
               ),
               title: Text(names.isEmpty ? 'Call' : names,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.w600, color: missed ? Colors.red : AppColors.textPrimary)),
+                  style: TextStyle(fontWeight: FontWeight.w600, color: missed ? AppColors.danger : AppColors.textPrimary)),
               subtitle: Row(children: [
                 Icon(
-                  missed ? Icons.call_missed_rounded : (outgoing ? Icons.call_made_rounded : Icons.call_received_rounded),
+                  missed ? Icons.call_missed_outlined : (outgoing ? Icons.call_made_outlined : Icons.call_received_outlined),
                   size: 15,
-                  color: missed ? Colors.red : Colors.green,
+                  color: missed ? AppColors.danger : AppColors.success,
                 ),
                 const SizedBox(width: 4),
                 Expanded(
@@ -429,13 +470,13 @@ class _CallsTabState extends _LoaderState<_CallsTab, List<Map<String, dynamic>>>
               trailing: IconButton(
                 tooltip: video ? 'Video call' : 'Voice call',
                 onPressed: others.isEmpty ? null : () => _call(others, video),
-                icon: Icon(video ? Icons.videocam_rounded : Icons.call_rounded, color: AppColors.accent),
+                icon: Icon(video ? Icons.videocam_outlined : Icons.call_outlined, color: AppColors.accent),
               ),
             );
           },
         ),
         emptyIcon: Icons.call_outlined,
-        emptyTitle: 'No calls yet — tap + to call someone',
+        emptyTitle: 'No calls yet',
         isEmpty: (d) => d.isEmpty,
       ),
     );
@@ -473,7 +514,7 @@ class _PingsTabState extends _LoaderState<_PingsTab, (List<Map<String, dynamic>>
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.bg,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
       builder: (_) => const _SendPingSheet(),
     );
     if (ok == true) {
@@ -492,18 +533,18 @@ class _PingsTabState extends _LoaderState<_PingsTab, (List<Map<String, dynamic>>
         backgroundColor: AppColors.accent,
         foregroundColor: Colors.white,
         onPressed: _sendPing,
-        icon: const Icon(Icons.notifications_active_rounded),
+        icon: const Icon(Icons.notifications_active_outlined),
         label: const Text('Ping'),
       ),
       body: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
           child: Row(children: [
             Expanded(
               child: SegmentedButton<bool>(
                 segments: const [
-                  ButtonSegment(value: false, label: Text('Received'), icon: Icon(Icons.call_received_rounded, size: 16)),
-                  ButtonSegment(value: true, label: Text('Sent'), icon: Icon(Icons.call_made_rounded, size: 16)),
+                  ButtonSegment(value: false, label: Text('Received'), icon: Icon(Icons.call_received_outlined, size: 16)),
+                  ButtonSegment(value: true, label: Text('Sent'), icon: Icon(Icons.call_made_outlined, size: 16)),
                 ],
                 selected: {_sent},
                 showSelectedIcon: false,
@@ -517,7 +558,7 @@ class _PingsTabState extends _LoaderState<_PingsTab, (List<Map<String, dynamic>>
                   await CommApi.markAllPingsRead();
                   load();
                 },
-                icon: Icon(Icons.done_all_rounded, color: AppColors.accent),
+                icon: Icon(Icons.done_all_outlined, color: AppColors.accent),
               ),
           ]),
         ),
@@ -528,16 +569,16 @@ class _PingsTabState extends _LoaderState<_PingsTab, (List<Map<String, dynamic>>
               if (list.isEmpty) {
                 return ListView(children: [
                   const SizedBox(height: 60),
-                  EmptyState(icon: Icons.notifications_none_rounded, title: _sent ? 'No pings sent' : 'No pings received'),
+                  EmptyState(icon: Icons.notifications_none_outlined, title: _sent ? 'No pings sent' : 'No pings received'),
                 ]);
               }
               return ListView.builder(
-                padding: const EdgeInsets.fromLTRB(12, 6, 12, 90),
+                padding: const EdgeInsets.fromLTRB(0, 0, 0, 90),
                 itemCount: list.length,
                 itemBuilder: (_, i) => _PingCard(ping: list[i], sent: _sent, onTap: () => _markRead(list[i])),
               );
             },
-            emptyIcon: Icons.notifications_none_rounded,
+            emptyIcon: Icons.notifications_none_outlined,
             emptyTitle: 'No pings',
           ),
         ),
@@ -558,26 +599,26 @@ class _PingCard extends StatelessWidget {
     final type = '${ping['pingType']}';
     final urgent = type == 'urgent' || type == 'attention';
     final who = sent ? 'To ${ping['receiverName'] ?? ''}' : '${ping['senderName'] ?? ''}';
-    final record = [ping['contextModule'], ping['contextRecordRef']].where((v) => v != null && '$v'.isNotEmpty).join(' • ');
+    final record = [ping['contextModule'], ping['contextRecordRef']].where((v) => v != null && '$v'.isNotEmpty).join(', ');
     final status = ping['recordStatus'];
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: AppTheme.sectionCard(),
+    return Material(
+      color: AppColors.bgCard,
+      shape: Border(bottom: BorderSide(color: AppColors.divider)),
       child: ListTile(
         onTap: onTap,
         leading: PersonAvatar(name: who.replaceFirst('To ', ''), colorIndex: (ping['senderId'] as int? ?? 0)),
         title: Row(children: [
           Expanded(
             child: Text(who, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: unread ? FontWeight.w800 : FontWeight.w600)),
+                style: TextStyle(fontWeight: unread ? FontWeight.w700 : FontWeight.w600)),
           ),
           Text(CommApi.shortTime(ping['createdAt'] as String?), style: TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
         ]),
         subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const SizedBox(height: 4),
           Wrap(spacing: 6, runSpacing: 4, children: [
-            _Chip(label: '${ping['pingLabel'] ?? CommApi.pingTypes[type] ?? type}', color: urgent ? Colors.red : AppColors.accent),
-            if (status != null) _Chip(label: '$status', color: Colors.blueGrey),
+            _Chip(label: '${ping['pingLabel'] ?? CommApi.pingTypes[type] ?? type}', color: urgent ? AppColors.danger : AppColors.accent),
+            if (status != null) _Chip(label: '$status', color: AppColors.textSecondary),
           ]),
           if ((ping['message'] ?? '').toString().isNotEmpty)
             Padding(
@@ -591,7 +632,7 @@ class _PingCard extends StatelessWidget {
             ),
         ]),
         trailing: unread
-            ? Container(width: 10, height: 10, decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle))
+            ? Container(width: 10, height: 10, decoration: BoxDecoration(color: AppColors.danger, shape: BoxShape.circle))
             : null,
       ),
     );
@@ -605,7 +646,7 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(4)),
         child: Text(label, style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w700)),
       );
 }
@@ -655,13 +696,13 @@ class _SendPingSheetState extends State<_SendPingSheet> {
         const SizedBox(height: 12),
         Material(
           color: AppColors.bgCard,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(8),
           child: ListTile(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            leading: Icon(Icons.person_rounded, color: AppColors.accent),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            leading: Icon(Icons.person_outlined, color: AppColors.accent),
             title: Text(_to == null ? 'Choose person' : '${_to!['userName']}'),
             subtitle: _to == null ? null : Text('${_to!['empCode'] ?? ''}'),
-            trailing: const Icon(Icons.chevron_right_rounded),
+            trailing: const Icon(Icons.chevron_right),
             onTap: () async {
               final p = await pickPerson(context, title: 'Ping who?');
               if (p != null) setState(() => _to = p);
@@ -687,7 +728,7 @@ class _SendPingSheetState extends State<_SendPingSheet> {
             hintText: 'Message (optional)',
             filled: true,
             fillColor: AppColors.bgCard,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
           ),
         ),
         const SizedBox(height: 14),
@@ -698,7 +739,7 @@ class _SendPingSheetState extends State<_SendPingSheet> {
             onPressed: _to == null || _sending ? null : _send,
             icon: _sending
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.send_rounded),
+                : const Icon(Icons.send),
             label: const Text('Send ping'),
           ),
         ),
@@ -715,36 +756,49 @@ class _AlertsTab extends StatefulWidget {
   State<_AlertsTab> createState() => _AlertsTabState();
 }
 
-class _AlertsTabState extends _LoaderState<_AlertsTab, List<Map<String, dynamic>>> {
+class _AlertsTabState extends _LoaderState<_AlertsTab, List<Map<String, dynamic>>> with PagedRows<_AlertsTab> {
   @override
-  Future<List<Map<String, dynamic>>> fetch() async => CommApi.items(await CommApi.notifications());
+  Future<PageData> fetchPage(int page, int limit) => CommApi.notificationsPage(page, limit);
+
+  @override
+  Future<List<Map<String, dynamic>>> fetch() async {
+    await reloadRows();
+    return rows;
+  }
 
   Future<void> _read(Map<String, dynamic> n) async {
     if (n['isRead'] == true) return;
     try {
       await CommApi.markNotificationRead(n['id'] as int);
-      setState(() => n['isRead'] = true);
+      if (mounted) setState(() => n['isRead'] = true);
+      CommNotifier.instance.dismiss(alert: n['id'] as int);
       CommNotifier.instance.check();
     } catch (_) {}
   }
 
   static IconData _icon(String t) => switch (t) {
-        'ping' => Icons.notifications_active_rounded,
-        'message' => Icons.chat_rounded,
-        'call' || 'missed_call' => Icons.call_rounded,
-        'meeting' => Icons.event_rounded,
-        'announcement' => Icons.campaign_rounded,
-        _ => Icons.info_rounded,
+        'ping' => Icons.notifications_active_outlined,
+        'message' || 'chat_invite' => Icons.chat_outlined,
+        'call' || 'missed_call' || 'incoming_call' => Icons.call_outlined,
+        'meeting' || 'meeting_invite' || 'mis_calendar' => Icons.event_outlined,
+        'announcement' || 'hr_notice' => Icons.campaign_outlined,
+        'dpr' => Icons.photo_camera_outlined,
+        'asset_alert' => Icons.construction_outlined,
+        'connect_todo_reminder' => Icons.alarm_outlined,
+        _ when t.startsWith('mis_') => Icons.task_alt_outlined,
+        _ when t.startsWith('hr_') => Icons.badge_outlined,
+        _ => Icons.info_outlined,
       };
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
     return wrap(
-      (list) => ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
-        itemCount: list.length + 1,
+      (_) => LoadMore(onMore: loadMoreRows, child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(0, 0, 0, 24),
+        itemCount: rows.length + 2,
         itemBuilder: (_, i) {
+          if (i == rows.length + 1) return moreFooter();
           if (i == 0) {
             return Align(
               alignment: Alignment.centerRight,
@@ -753,32 +807,55 @@ class _AlertsTabState extends _LoaderState<_AlertsTab, List<Map<String, dynamic>
                   await CommApi.markAllNotificationsRead();
                   load();
                 },
-                icon: const Icon(Icons.done_all_rounded, size: 18),
+                icon: const Icon(Icons.done_all_outlined, size: 18),
                 label: const Text('Mark all read'),
               ),
             );
           }
-          final n = list[i - 1];
+          final n = rows[i - 1];
           final unread = n['isRead'] != true;
-          return Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            decoration: AppTheme.sectionCard(),
-            child: ListTile(
-              onTap: () => _read(n),
-              leading: PersonAvatar(name: '', icon: _icon('${n['type']}'), colorIndex: i),
-              title: Text('${n['title'] ?? ''}', style: TextStyle(fontWeight: unread ? FontWeight.w800 : FontWeight.w600)),
-              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if ((n['body'] ?? '').toString().isNotEmpty) Text('${n['body']}'),
-                const SizedBox(height: 2),
-                Text(CommApi.shortTime(n['createdAt'] as String?), style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
-              ]),
-              trailing: unread
-                  ? Container(width: 10, height: 10, decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle))
-                  : null,
+          final target = NotifTarget.of('${n['type']}', n['data'] is Map ? n['data'] as Map : const {});
+          final body = '${n['body'] ?? ''}'.trim();
+          return Material(
+            color: AppColors.bgCard,
+            child: InkWell(
+              onTap: () {
+                _read(n);
+                target.open(context);
+              },
+              child: Container(
+                margin: const EdgeInsets.only(left: 16),
+                padding: const EdgeInsets.fromLTRB(0, 13, 16, 13),
+                decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.divider))),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(_icon('${n['type']}'), size: 22, color: unread ? AppColors.accent : AppColors.textMuted),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(child: Text('${n['title'] ?? ''}', style: AppText.title.copyWith(fontWeight: unread ? FontWeight.w600 : FontWeight.w400))),
+                        const SizedBox(width: 10),
+                        Text(CommApi.shortTime(n['createdAt'] as String?), style: AppText.meta.copyWith(height: 1.6)),
+                      ]),
+                      if (body.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(body, maxLines: 4, overflow: TextOverflow.ellipsis, style: AppText.sub),
+                        ),
+                    ]),
+                  ),
+                  if (target is! NoTarget) Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right, size: 20, color: AppColors.textMuted)),
+                  if (unread)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6, top: 6),
+                      child: Container(width: 8, height: 8, decoration: BoxDecoration(color: AppColors.danger, shape: BoxShape.circle)),
+                    ),
+                ]),
+              ),
             ),
           );
         },
-      ),
+      )),
       emptyIcon: Icons.notifications_off_outlined,
       emptyTitle: 'No alerts',
       isEmpty: (d) => d.isEmpty,
@@ -803,16 +880,15 @@ class _NoticesTabState extends _LoaderState<_NoticesTab, List<Map<String, dynami
     super.build(context);
     return wrap(
       (list) => ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+        padding: const EdgeInsets.fromLTRB(0, 0, 0, 24),
         itemCount: list.length,
         itemBuilder: (_, i) {
           final a = list[i];
           final high = '${a['priority']}' == 'high' || '${a['priority']}' == 'urgent';
           final unread = a['isRead'] != true;
           return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(14),
-            decoration: AppTheme.sectionCard(),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: AppColors.bgCard, border: Border(bottom: BorderSide(color: AppColors.divider))),
             child: InkWell(
               onTap: () async {
                 if (!unread) return;
@@ -823,13 +899,13 @@ class _NoticesTabState extends _LoaderState<_NoticesTab, List<Map<String, dynami
               },
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  Icon(Icons.campaign_rounded, color: high ? Colors.red : AppColors.accent),
+                  Icon(Icons.campaign_outlined, color: high ? AppColors.danger : AppColors.accent),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text('${a['title'] ?? ''}',
-                        style: TextStyle(fontSize: 15, fontWeight: unread ? FontWeight.w800 : FontWeight.w700)),
+                        style: TextStyle(fontSize: 15, fontWeight: unread ? FontWeight.w700 : FontWeight.w700)),
                   ),
-                  if (unread) Container(width: 9, height: 9, decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle)),
+                  if (unread) Container(width: 9, height: 9, decoration: BoxDecoration(color: AppColors.danger, shape: BoxShape.circle)),
                 ]),
                 const SizedBox(height: 8),
                 Text('${a['body'] ?? ''}', style: TextStyle(color: AppColors.textPrimary, height: 1.35)),

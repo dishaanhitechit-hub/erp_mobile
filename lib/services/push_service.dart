@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -28,6 +29,9 @@ class PushService {
   static bool _ready = false;
   static String? _token;
 
+  /// Pushes reach this phone, so nothing needs to poll in the background.
+  static bool get active => _token != null;
+
   static Future<bool> _initFirebase() async {
     if (kIsWeb) return false;
     try {
@@ -52,8 +56,9 @@ class PushService {
       CommNotifier.instance.check();
     });
     // Tapped a system notification
-    FirebaseMessaging.onMessageOpenedApp.listen((_) => CommNotifier.instance.openComm.value++);
-    if (await fm.getInitialMessage() != null) CommNotifier.instance.openComm.value++;
+    FirebaseMessaging.onMessageOpenedApp.listen((m) => CommNotifier.instance.tapped.value = {'type': m.data['type'], 'data': m.data});
+    final first = await fm.getInitialMessage();
+    if (first != null) CommNotifier.instance.tapped.value = {'type': first.data['type'], 'data': first.data};
 
     fm.onTokenRefresh.listen(_register);
     try {
@@ -91,7 +96,7 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
   final plugin = FlutterLocalNotificationsPlugin();
   await plugin.initialize(
-    settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+    settings: const InitializationSettings(android: AndroidInitializationSettings(CommNotifier.icon)),
   );
   try {
     if (await ApiService.instance.isLoggedIn()) {
@@ -109,8 +114,8 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
       id: d.hashCode & 0x7fffffff,
       title: '${d['title']}',
       body: '${d['body'] ?? ''}',
-      notificationDetails: CommNotifier.details,
-      payload: 'comm',
+      notificationDetails: CommNotifier.detailsFor('${d['type'] ?? ''}', '${d['body'] ?? ''}'),
+      payload: jsonEncode({'type': d['type'], 'data': const {}}),
     );
   }
 }

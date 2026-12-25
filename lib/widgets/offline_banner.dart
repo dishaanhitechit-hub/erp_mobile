@@ -20,10 +20,10 @@ class OfflineBanner extends StatelessWidget {
         final top = MediaQuery.of(context).padding.top;
         if (!show) return child;
         final text = !online
-            ? 'Offline • showing saved data${pending > 0 ? ' • $pending waiting to send' : ''}'
+            ? 'Offline, showing saved data${pending > 0 ? ', $pending waiting to send' : ''}'
             : Outbox.instance.flushing
-                ? 'Back online • sending $pending queued item${pending == 1 ? '' : 's'}…'
-                : '$failed item${failed == 1 ? '' : 's'} not sent • see Profile → Offline use';
+                ? 'Back online, sending $pending queued item${pending == 1 ? '' : 's'}…'
+                : '$failed item${failed == 1 ? '' : 's'} not sent, see Profile → Offline use';
         final color = !online
             ? const Color(0xFF3A3A3A)
             : Outbox.instance.flushing
@@ -37,10 +37,10 @@ class OfflineBanner extends StatelessWidget {
               child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Icon(
                     !online
-                        ? Icons.cloud_off_rounded
+                        ? Icons.cloud_off_outlined
                         : Outbox.instance.flushing
-                            ? Icons.cloud_upload_rounded
-                            : Icons.error_outline_rounded,
+                            ? Icons.cloud_upload_outlined
+                            : Icons.error_outline_outlined,
                     size: 14,
                     color: Colors.white),
                 const SizedBox(width: 6),

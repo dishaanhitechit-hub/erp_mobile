@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
+import '../config/access_control.dart';
 import 'api_service.dart';
 import 'call_service.dart';
 import 'comm_api.dart';
@@ -38,26 +39,71 @@ class CommNotifier extends ChangeNotifier {
   int unreadChats = 0;
   int get total => unreadPings + unreadAlerts + unreadChats;
 
-  /// Set when the user taps a notification, so the shell can open the Chats tab.
-  final openComm = ValueNotifier<int>(0);
+  /// Set when the user taps a phone notification: what it was about
+  /// (see NotifTarget). The shell opens it and sets this back to null.
+  final tapped = ValueNotifier<Map<String, dynamic>?>(null);
+
+  /// Tab of the Communication screen to show; the shell brings it to front.
+  final commTab = ValueNotifier<int?>(null);
+  void showTab(int tab) {
+    commTab.value = null; // the same tab may be asked for twice
+    commTab.value = tab;
+  }
+
+  static const _handledKey = 'notif_opened';
+
+  /// Android can report one tap twice (as the launch and as a tap), and hands
+  /// out the same launch again when the app is reopened from the recent apps:
+  /// each notification is opened once.
+  Future<void> _onTap(String? payload) async {
+    if (payload == null || payload.startsWith('call:')) return; // the ringing screen opens by itself
+    if (payload == _opened) return;
+    _opened = payload;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_handledKey) == payload) return;
+      await prefs.setString(_handledKey, payload);
+    } catch (_) {}
+    try {
+      tapped.value = Map<String, dynamic>.from(jsonDecode(payload) as Map);
+    } catch (_) {
+      showTab(0);
+    }
+  }
+
+  String? _opened;
+
+  /// Takes a notification out of the tray once its subject is on screen.
+  Future<void> dismiss({int? chat, int? alert}) async {
+    try {
+      if (chat != null) await _plugin.cancel(id: _chatId(chat));
+      if (alert != null) await _plugin.cancel(id: _alertId(alert));
+    } catch (_) {}
+  }
+
+  static int _alertId(int id) => 100000 + id;
+  static int _chatId(int id) => 200000000 + id;
 
   // ── Setup ────────────────────────────────────────────────────────────────
 
   Future<void> init() async {
     if (_ready || kIsWeb) return;
     _ready = true;
-    await _initPlugin(_plugin, onTap: (_) => openComm.value++);
+    await _initPlugin(_plugin, onTap: (r) => _onTap(r.payload));
     final launch = await _plugin.getNotificationAppLaunchDetails();
-    if (launch?.didNotificationLaunchApp ?? false) openComm.value++;
+    if (launch?.didNotificationLaunchApp ?? false) _onTap(launch!.notificationResponse?.payload);
     try {
       await Workmanager().initialize(commBackgroundDispatcher);
     } catch (_) {/* not supported on this platform */}
   }
 
+  /// Single-colour status-bar icon (res/drawable/ic_stat_erp.xml).
+  static const icon = 'ic_stat_erp';
+
   static Future<void> _initPlugin(FlutterLocalNotificationsPlugin p,
       {void Function(NotificationResponse)? onTap}) async {
     const settings = InitializationSettings(
-      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      android: AndroidInitializationSettings(icon),
       iOS: DarwinInitializationSettings(),
     );
     await p.initialize(settings: settings, onDidReceiveNotificationResponse: onTap);
@@ -79,19 +125,44 @@ class CommNotifier extends ChangeNotifier {
         constraints: Constraints(networkType: NetworkType.connected),
       );
     } catch (_) {}
-    _timer?.cancel();
-    _timer = Timer.periodic(_interval, (_) => check());
-    // Online status in chat: check in every 45 s while the app is running.
-    _heartbeat?.cancel();
-    _heartbeat = Timer.periodic(const Duration(seconds: 45), (_) => sendHeartbeat());
+    _running = true;
+    _schedule(front: true);
     unawaited(sendHeartbeat());
     await check(); // seeds "already seen" before any push can arrive
     CallService.instance.start(); // ringing screen for incoming calls
     unawaited(PushService.start()); // instant push when Firebase is configured
   }
 
+  bool _running = false;
+
+  /// App on screen: check often. Minimised: only once a minute, and not at all
+  /// when pushes reach this phone, so the battery is left alone.
+  void _schedule({required bool front}) {
+    _timer?.cancel();
+    _heartbeat?.cancel();
+    if (front) {
+      _timer = Timer.periodic(_interval, (_) => check());
+      // Online status in chat: check in every 45 s while the app is on screen.
+      _heartbeat = Timer.periodic(const Duration(seconds: 45), (_) => sendHeartbeat());
+    } else if (!PushService.active) {
+      _timer = Timer.periodic(const Duration(minutes: 1), (_) => check());
+    }
+  }
+
+  void setForeground(bool front) {
+    if (!_running) return;
+    _schedule(front: front);
+    CallService.instance.setForeground(front);
+    if (front) unawaited(check());
+  }
+
   /// Call on logout while the login token is still valid.
   Future<void> stop() async {
+    _running = false;
+    tapped.value = null;
+    try {
+      await _plugin.cancelAll();
+    } catch (_) {}
     CallService.instance.stop();
     await PushService.stop();
     _timer?.cancel();
@@ -126,6 +197,7 @@ class CommNotifier extends ChangeNotifier {
     if (ApiService.instance.userId == null) return;
     try {
       final r = await runCheck(_plugin);
+      if (r.pings == unreadPings && r.alerts == unreadAlerts && r.chats == unreadChats) return;
       unreadPings = r.pings;
       unreadAlerts = r.alerts;
       unreadChats = r.chats;
@@ -159,7 +231,7 @@ class CommNotifier extends ChangeNotifier {
     final pings = results[1] as int;
     final convs = results[2] as List<Map<String, dynamic>>;
 
-    final toShow = <(int, String, String)>[];
+    final toShow = <(int, String, String, NotificationDetails, Map<String, dynamic>)>[];
 
     // Alerts (pings create one of these on the backend, so a ping shows here too)
     for (final n in CommApi.items(notifs)) {
@@ -167,7 +239,10 @@ class CommNotifier extends ChangeNotifier {
       if (id is! int || seen.alerts.contains(id)) continue;
       seen.alerts.add(id);
       if (n['type'] == 'incoming_call') continue; // calls ring separately (see CallService)
-      toShow.add((100000 + id, '${n['title'] ?? 'Notification'}', '${n['body'] ?? ''}'));
+      // the task app tells about these itself; here they are only in Alerts
+      if (!AccessControl.tasksOnMobile && isTask('${n['type'] ?? ''}')) continue;
+      final title = '${n['title'] ?? 'Notification'}', body = '${n['body'] ?? ''}', type = '${n['type'] ?? ''}';
+      toShow.add((_alertId(id), title, body, detailsFor(type, body), {'type': type, 'data': n['data'] is Map ? n['data'] : const {}, 'alertId': id}));
     }
 
     // Chat messages (messages don't create alerts, so watch unread chats)
@@ -186,7 +261,13 @@ class CommNotifier extends ChangeNotifier {
       final from = last is Map ? '${last['senderName'] ?? c['name']}' : '${c['name']}';
       final text = last is Map ? '${last['content'] ?? 'Sent an attachment'}' : 'New message';
       final title = c['type'] == 'direct' ? from : '${c['name']} • $from';
-      toShow.add((200000 + (c['conversationId'] as int), title, unread > 1 ? '$text  (+${unread - 1} more)' : text));
+      final id = c['conversationId'] as int;
+      final me = '${ApiService.instance.currentUser?['id']}';
+      toShow.add((
+        _chatId(id), title, unread > 1 ? '$text  (+${unread - 1} more)' : text,
+        _chatDetails(from: from, text: text, group: c['type'] == 'direct' ? null : '${c['name']}', me: me, unread: unread),
+        {'type': 'chat', 'data': {'conversationId': id, 'title': c['name'] ?? from}, 'at': stamp}, // the time makes each one distinct
+      ));
     }
 
     seen.trim();
@@ -194,29 +275,60 @@ class CommNotifier extends ChangeNotifier {
 
     // First run after install/login: remember what is already there, don't spam.
     if (!firstRun) {
-      for (final (id, title, body) in toShow.take(5)) {
+      for (final (id, title, body, details, payload) in toShow.take(5)) {
         await plugin.show(
           id: id,
           title: title,
           body: body,
           notificationDetails: details,
-          payload: 'comm',
+          payload: jsonEncode(payload),
         );
       }
     }
     return (pings: pings, alerts: (notifs['unreadCount'] as num? ?? 0).toInt(), chats: chats);
   }
 
-  static const details = NotificationDetails(
-    android: AndroidNotificationDetails(
-      'erp_comm',
-      'Messages & pings',
-      channelDescription: 'Pings, chat messages and alerts from PRAX ERP',
-      importance: Importance.high,
-      priority: Priority.high,
-    ),
-    iOS: DarwinNotificationDetails(),
-  );
+  static NotificationDetails _details(String channel, String name, String about, {StyleInformation? style, AndroidNotificationCategory? category, int? number}) =>
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          channel, name,
+          channelDescription: about,
+          importance: Importance.high,
+          priority: Priority.high,
+          icon: icon,
+          color: const Color(0xFF123A6B),
+          styleInformation: style,
+          category: category,
+          number: number,
+        ),
+        iOS: DarwinNotificationDetails(threadIdentifier: channel),
+      );
+
+  /// Each kind has its own channel, so people can silence one and keep the
+  /// others in the phone's settings. Long texts open up in the tray.
+  static NotificationDetails detailsFor(String type, String body) {
+    final style = body.length > 40 || body.contains('\n') ? BigTextStyleInformation(body) : null;
+    if (isTask(type) || type == 'meeting_invite') {
+      return _details('erp_tasks', 'Tasks & reminders', 'Your tasks, follow-ups, calendar and call reminders', style: style, category: AndroidNotificationCategory.reminder);
+    }
+    if (type == 'ping' || type == 'chat_invite' || type == 'message') return _details('erp_comm', 'Messages & pings', 'Chat messages and pings from Edox', style: style);
+    return _details('erp_alerts', 'Alerts & approvals', 'Approvals, site reports, assets, HR and notices', style: style);
+  }
+
+  /// Shown by Android as a conversation, with the sender's name.
+  static NotificationDetails _chatDetails({required String from, required String text, String? group, required String me, required int unread}) => _details(
+        'erp_comm', 'Messages & pings', 'Chat messages and pings from Edox',
+        category: AndroidNotificationCategory.message,
+        number: unread,
+        style: MessagingStyleInformation(
+          Person(name: 'You', key: me),
+          conversationTitle: group,
+          groupConversation: group != null,
+          messages: [Message(text, DateTime.now(), Person(name: from))],
+        ),
+      );
+
+  static bool isTask(String type) => type.startsWith('mis_') || type == 'connect_todo_reminder';
 
   static Future<void> clearSeen() async {
     final prefs = await SharedPreferences.getInstance();

@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import '../../config/access_control.dart';
 import '../../config/guide_content.dart';
+import '../../services/api_service.dart';
 import '../../services/mis_api.dart';
 import '../../services/offline_store.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/guide_widgets.dart';
+import '../../widgets/paged_rows.dart';
 import '../../widgets/pp_widgets.dart';
+import '../../widgets/edox.dart';
 import 'mis_common.dart';
-import 'my_tasks_screen.dart' show activityRow;
+import 'my_tasks_screen.dart' show activityTimeline;
 
 /// Follow-ups (relay agendas): what is with me now, what waits for my review, everything I am part of.
 class FollowupsScreen extends StatefulWidget {
@@ -61,8 +64,8 @@ class _FollowupList extends StatefulWidget {
   State<_FollowupList> createState() => _FollowupListState();
 }
 
-class _FollowupListState extends State<_FollowupList> with AutomaticKeepAliveClientMixin {
-  List<Map<String, dynamic>> _items = [];
+class _FollowupListState extends State<_FollowupList> with AutomaticKeepAliveClientMixin, PagedRows<_FollowupList> {
+  List<Map<String, dynamic>> get _items => rows;
   bool _loading = true;
   String? _error;
 
@@ -73,13 +76,23 @@ class _FollowupListState extends State<_FollowupList> with AutomaticKeepAliveCli
   void initState() {
     super.initState();
     _load();
+    NetworkStatus.instance.backOnline.addListener(_load);
   }
+
+  @override
+  void dispose() {
+    NetworkStatus.instance.backOnline.removeListener(_load);
+    super.dispose();
+  }
+
+  @override
+  Future<PageData> fetchPage(int page, int limit) =>
+      MisApi.instance.followupsPage(widget.scope, boardStatus: widget.boardStatus, page: page, limit: limit);
 
   Future<void> _load() async {
     setState(() { _loading = true; _error = null; });
     try {
-      final items = await MisApi.instance.followups(widget.scope, boardStatus: widget.boardStatus);
-      if (mounted) setState(() => _items = items);
+      if (await reloadRows() != null && mounted) setState(() {});
     } catch (e) {
       if (mounted) setState(() => _error = NetworkStatus.instance.online ? '$e' : GuideContent.offline);
     } finally {
@@ -93,23 +106,22 @@ class _FollowupListState extends State<_FollowupList> with AutomaticKeepAliveCli
     return RefreshIndicator(
       onRefresh: _load,
       child: _loading && _items.isEmpty
-          ? const Center(child: CircularProgressIndicator())
+          ? const EdoxLoader()
           : _error != null
               ? ListView(children: [LoadError(_error!, onRetry: _load)])
               : _items.isEmpty
-                  ? ListView(children: [const SizedBox(height: 60), EmptyState(icon: Icons.swap_horiz_rounded, title: 'All clear', message: widget.empty)])
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(12),
-                      itemCount: _items.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  ? ListView(children: [const SizedBox(height: 60), EmptyState(icon: Icons.swap_horiz_outlined, title: 'All clear', message: widget.empty)])
+                  : LoadMore(onMore: loadMoreRows, child: ListView.separated(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      itemCount: _items.length + 1,
+                      separatorBuilder: (_, __) => const RowLine(),
                       itemBuilder: (_, i) {
+                        if (i == _items.length) return moreFooter();
                         final f = _items[i];
                         final cur = f['currentStep'] as Map?;
                         return Material(
                           color: AppColors.bgCard,
-                          borderRadius: BorderRadius.circular(14),
                           child: ListTile(
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             onTap: () async {
                               await Navigator.push(context, MaterialPageRoute(builder: (_) => FollowupDetailScreen(id: f['id'] as int)));
                               _load();
@@ -119,7 +131,7 @@ class _FollowupListState extends State<_FollowupList> with AutomaticKeepAliveCli
                               padding: const EdgeInsets.only(top: 4),
                               child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                                 Pill('${f['boardStatus']}', statusColor(f['boardStatus'])),
-                                Text('${f['fuCode']} · ${f['projectCode'] ?? 'Company'}', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                                Text('${f['fuCode']}, ${f['projectCode'] ?? 'Company'}', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
                                 if (cur != null)
                                   Text('with ${cur['assigneeName']}', style: TextStyle(color: AppColors.textSecondary, fontSize: 11)),
                                 if (f['dueDate'] != null)
@@ -127,11 +139,11 @@ class _FollowupListState extends State<_FollowupList> with AutomaticKeepAliveCli
                                       style: TextStyle(color: f['isOverdue'] == true ? statusColor('Rejected') : AppColors.textSecondary, fontSize: 11)),
                               ]),
                             ),
-                            trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                            trailing: Icon(Icons.chevron_right, color: AppColors.textMuted),
                           ),
                         );
                       },
-                    ),
+                    )),
     );
   }
 }
@@ -190,7 +202,7 @@ class _FollowupDetailScreenState extends State<FollowupDetailScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.bgCard,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
       builder: (_) => _ActionSheet(
         mode: mode,
         people: people,
@@ -221,10 +233,10 @@ class _FollowupDetailScreenState extends State<FollowupDetailScreen> {
       body: _error != null
           ? LoadError(_error!, onRetry: _load)
           : f == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const EdoxLoader()
               : RefreshIndicator(
                   onRefresh: _load,
-                  child: ListView(padding: const EdgeInsets.all(12), children: [
+                  child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
                     SectionCard(
                       title: '${f['title']}',
                       margin: EdgeInsets.zero,
@@ -240,15 +252,15 @@ class _FollowupDetailScreenState extends State<FollowupDetailScreen> {
                           Text('${f['description']}', style: TextStyle(color: AppColors.textPrimary)),
                         ],
                         const SizedBox(height: 8),
-                        Text('Supervisor: ${f['supervisorName']} · ${f['projectCode'] ?? 'Company'} · ${f['sprintName'] ?? 'Backlog'}',
+                        Text('Supervisor: ${f['supervisorName']}, ${f['projectCode'] ?? 'Company'}, ${f['sprintName'] ?? 'Backlog'}',
                             style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
                         Text('Target ${fmtDate(f['dueDate'])}', style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
                         const SizedBox(height: 6),
                       ]),
                     ),
                     if (myTurn && cur != null) ...[
-                      const SizedBox(height: 12),
-                      _panel('Your turn · step ${cur['seqNo']}${cur['isRework'] == true ? ' (rework)' : ''}', [
+                      const SizedBox(height: 8),
+                      _panel('Your turn, step ${cur['seqNo']}${cur['isRework'] == true ? ' (rework)' : ''}', [
                         if (cur['instruction'] != null)
                           Text('“${cur['instruction']}” — ${cur['assignedByName']}', style: TextStyle(color: AppColors.textPrimary)),
                         const SizedBox(height: 8),
@@ -257,73 +269,63 @@ class _FollowupDetailScreenState extends State<FollowupDetailScreen> {
                             FilledButton.icon(
                               onPressed: _busy ? null : () => _do('start', 'Started'),
                               style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-                              icon: const Icon(Icons.play_arrow_rounded), label: const Text('Start')),
+                              icon: const Icon(Icons.play_arrow), label: const Text('Start')),
                           OutlinedButton.icon(onPressed: _busy ? null : () => _form('handoff'),
-                              icon: const Icon(Icons.swap_horiz_rounded), label: const Text('Done – hand off')),
+                              icon: const Icon(Icons.swap_horiz_outlined), label: const Text('Done – hand off')),
                           OutlinedButton.icon(onPressed: _busy ? null : () => _form('return'),
-                              icon: const Icon(Icons.undo_rounded), label: const Text('Done – return')),
+                              icon: const Icon(Icons.undo_outlined), label: const Text('Done – return')),
                         ]),
                       ]),
                     ],
                     if (sup) ...[
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 8),
                       _panel(f['boardStatus'] == 'Review' ? 'Waiting for your review' : 'Supervisor', [
                         Wrap(spacing: 8, runSpacing: 8, children: [
                           if (f['boardStatus'] == 'Review') ...[
                             FilledButton.icon(
                               onPressed: _busy ? null : () => _form('close'),
                               style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-                              icon: const Icon(Icons.check_circle_rounded), label: const Text('Accept & close')),
+                              icon: const Icon(Icons.check_circle), label: const Text('Accept & close')),
                             OutlinedButton.icon(onPressed: _busy ? null : () => _form('reject'),
-                                icon: const Icon(Icons.replay_rounded), label: const Text('Send back')),
+                                icon: const Icon(Icons.replay_outlined), label: const Text('Send back')),
                           ],
                           OutlinedButton.icon(onPressed: _busy ? null : () => _form('assign'),
-                              icon: const Icon(Icons.person_add_alt_1_rounded), label: Text(cur == null ? 'Assign' : 'Reassign')),
+                              icon: const Icon(Icons.person_add_alt_1_outlined), label: Text(cur == null ? 'Assign' : 'Reassign')),
                         ]),
                       ]),
                     ],
-                    const SizedBox(height: 16),
-                    Text('Relay chain', style: TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 6),
-                    for (final s in (f['steps'] as List? ?? const [])) _step(Map<String, dynamic>.from(s as Map)),
-                    if (f['boardStatus'] == 'Review')
-                      Padding(padding: const EdgeInsets.only(left: 8, top: 4),
-                          child: Text('→ With ${f['supervisorName']} for review', style: TextStyle(color: statusColor('Review'), fontWeight: FontWeight.w600))),
-                    const SizedBox(height: 16),
-                    Text('History', style: TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w700)),
-                    for (final a in (f['activity'] as List? ?? const [])) activityRow(Map<String, dynamic>.from(a as Map)),
+                    const SizedBox(height: 8),
+                    _panel('Relay chain', [
+                      for (final s in (f['steps'] as List? ?? const [])) _step(Map<String, dynamic>.from(s as Map)),
+                      if (f['boardStatus'] == 'Review')
+                        Padding(padding: const EdgeInsets.only(top: 6),
+                            child: Text('With ${f['supervisorName']} for review', style: TextStyle(color: statusColor('Review'), fontWeight: FontWeight.w600))),
+                    ]),
+                    const SizedBox(height: 8),
+                    _panel('History', [
+                      if ((f['activity'] as List? ?? const []) case final l when l.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: activityTimeline(l)),
+                    ]),
                   ]),
                 ),
     );
   }
 
-  Widget _panel(String title, List<Widget> children) => Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: AppColors.accent.withValues(alpha: 0.06),
-          border: Border.all(color: AppColors.accent.withValues(alpha: 0.25)),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title.toUpperCase(), style: TextStyle(color: AppColors.textSecondary, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
-          const SizedBox(height: 8),
-          ...children,
-        ]),
+  Widget _panel(String title, List<Widget> children) => SectionCard(
+        title: title,
+        margin: EdgeInsets.zero,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
       );
 
   Widget _step(Map<String, dynamic> s) {
     final active = s['status'] == 'Pending' || s['status'] == 'In Progress';
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: AppColors.bgCard,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: active ? AppColors.accent : AppColors.divider),
-      ),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.divider))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('${s['seqNo']}. ${s['assigneeName']}', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
+          Text('${s['seqNo']}. ${s['assigneeName']}',
+              style: TextStyle(color: active ? AppColors.accent : AppColors.textPrimary, fontWeight: active ? FontWeight.w700 : FontWeight.w600)),
           Pill('${s['status']}', statusColor(s['status'])),
           if (s['isRework'] == true) Pill('Rework', statusColor('Review')),
           if (s['status'] == 'Done' && s['onTime'] == true) Text('✓ on time', style: TextStyle(color: statusColor('Done'), fontSize: 11)),
@@ -338,7 +340,7 @@ class _FollowupDetailScreenState extends State<FollowupDetailScreen> {
           Text('${s['completionNote']}', style: TextStyle(color: AppColors.textPrimary, fontSize: 12.5)),
         ],
         const SizedBox(height: 4),
-        Text('Given ${fmtDateTime(s['assignedAt'])}${s['completedAt'] != null ? ' · finished ${fmtDateTime(s['completedAt'])}' : ''}',
+        Text('Given ${fmtDateTime(s['assignedAt'])}${s['completedAt'] != null ? ', finished ${fmtDateTime(s['completedAt'])}' : ''}',
             style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
       ]),
     );

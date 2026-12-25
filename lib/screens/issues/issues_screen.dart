@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../config/access_control.dart';
 import '../../services/api_service.dart';
+import '../../services/offline_store.dart';
 import '../../services/record_utils.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/glass_card.dart';
@@ -37,6 +38,13 @@ class _IssuesScreenState extends State<IssuesScreen> {
   void initState() {
     super.initState();
     _load();
+    NetworkStatus.instance.backOnline.addListener(_load);
+  }
+
+  @override
+  void dispose() {
+    NetworkStatus.instance.backOnline.removeListener(_load);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -59,7 +67,7 @@ class _IssuesScreenState extends State<IssuesScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.bgCard,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
       builder: (_) => const _ReportSheet(),
     );
     if (added == true) {
@@ -77,14 +85,14 @@ class _IssuesScreenState extends State<IssuesScreen> {
           ? FloatingActionButton.extended(
               onPressed: _report,
               backgroundColor: AppColors.accent,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add_comment_rounded),
+              foregroundColor: AppColors.onAccent,
+              icon: const Icon(Icons.add_comment_outlined),
               label: const Text('Report'),
             )
           : null,
       body: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           child: SegmentedButton<String>(
             segments: [for (final t in _tabs.keys) ButtonSegment(value: t, label: Text(t))],
             selected: {_tab},
@@ -93,18 +101,18 @@ class _IssuesScreenState extends State<IssuesScreen> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Row(children: [
-            for (final (k, label) in [(null, 'Everything'), ('ISSUE', 'Issues'), ('FEATURE', 'Feature requests')])
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(spacing: 8, runSpacing: 4, children: [
+              for (final (k, label) in [(null, 'Everything'), ('ISSUE', 'Issues'), ('FEATURE', 'Feature requests')])
+                ChoiceChip(
                   label: Text(label),
                   selected: _kind == k,
                   onSelected: (_) { setState(() => _kind = k); _load(); },
                 ),
-              ),
-          ]),
+            ]),
+          ),
         ),
         Expanded(child: _body()),
       ]),
@@ -113,16 +121,15 @@ class _IssuesScreenState extends State<IssuesScreen> {
 
   Widget _body() {
     if (_loading) {
-      return ListView(padding: const EdgeInsets.all(12), children: List.generate(4,
-          (_) => const Padding(padding: EdgeInsets.only(bottom: 10), child: ShimmerLoader(height: 90, radius: 16))));
+      return const SkeletonRows(rows: 8, rowHeight: 92);
     }
     if (_error != null) {
-      return EmptyState(icon: Icons.lock_outline_rounded, title: 'Not available', message: _error,
+      return EmptyState(icon: Icons.lock_outline, title: 'Not available', message: _error,
           action: OutlinedButton(onPressed: _load, child: const Text('Try again')));
     }
     if (_items.isEmpty) {
       return EmptyState(
-        icon: Icons.celebration_rounded,
+        icon: Icons.celebration_outlined,
         title: _tab == 'Open' ? 'Nothing open' : 'Nothing here',
         message: IssueAccess.canEdit ? 'Tap "Report" to add an issue or a feature request.' : null,
       );
@@ -131,7 +138,7 @@ class _IssuesScreenState extends State<IssuesScreen> {
       onRefresh: _load,
       color: AppColors.accent,
       child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 90),
+        padding: const EdgeInsets.fromLTRB(0, 0, 0, 90),
         itemCount: _items.length,
         itemBuilder: (_, i) => _IssueCard(item: _items[i]),
       ),
@@ -165,20 +172,19 @@ class _IssueCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final feature = item['kind'] == 'FEATURE';
     final done = item['isDone'] == true;
-    final color = feature ? Colors.indigo : Colors.deepOrange;
+    final color = feature ? AppColors.accent : AppColors.warning;
     final text = _plain('${item['bodyHtml'] ?? ''}');
     final comment = '${item['doneComment'] ?? ''}'.trim();
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
-      decoration: AppTheme.sectionCard(),
+      padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+      decoration: BoxDecoration(color: AppColors.bgCard, border: Border(bottom: BorderSide(color: AppColors.divider))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(feature ? Icons.lightbulb_outline_rounded : Icons.bug_report_outlined, size: 14, color: color),
+              Icon(feature ? Icons.lightbulb_outline : Icons.bug_report_outlined, size: 14, color: color),
               const SizedBox(width: 4),
               Text(feature ? 'Feature' : 'Issue', style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w700)),
             ]),
@@ -188,9 +194,9 @@ class _IssueCard extends StatelessWidget {
           const Spacer(),
           if (done)
             Row(children: [
-              Icon(Icons.check_circle_rounded, size: 16, color: Colors.green.shade600),
+              Icon(Icons.check_circle, size: 16, color: AppColors.success),
               const SizedBox(width: 4),
-              Text('Done', style: TextStyle(color: Colors.green.shade700, fontSize: 12, fontWeight: FontWeight.w700)),
+              Text('Done', style: TextStyle(color: AppColors.success, fontSize: 12, fontWeight: FontWeight.w700)),
             ]),
         ]),
         const SizedBox(height: 10),
@@ -202,7 +208,7 @@ class _IssueCard extends StatelessWidget {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(color: AppColors.inputFill, borderRadius: BorderRadius.circular(8)),
             child: Text('${item['doneByName'] ?? 'Developer'}: $comment',
                 style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5)),
           ),
@@ -212,7 +218,7 @@ class _IssueCard extends StatelessWidget {
           [
             if (item['createdByName'] != null) 'By ${item['createdByName']}',
             if (item['createdAt'] != null) RecordUtils.format('createdAt', item['createdAt']),
-          ].join(' • '),
+          ].join(', '),
           style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
         ),
       ]),
@@ -272,7 +278,7 @@ class _ReportSheetState extends State<_ReportSheet> {
         SegmentedButton<String>(
           segments: const [
             ButtonSegment(value: 'ISSUE', icon: Icon(Icons.bug_report_outlined), label: Text('Something is wrong')),
-            ButtonSegment(value: 'FEATURE', icon: Icon(Icons.lightbulb_outline_rounded), label: Text('I need a feature')),
+            ButtonSegment(value: 'FEATURE', icon: Icon(Icons.lightbulb_outline), label: Text('I need a feature')),
           ],
           selected: {_kind},
           showSelectedIcon: false,
@@ -292,7 +298,7 @@ class _ReportSheetState extends State<_ReportSheet> {
                 : 'What should the ERP do, and for whom…',
             filled: true,
             fillColor: AppColors.bg,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
           ),
         ),
         const SizedBox(height: 14),

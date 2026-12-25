@@ -4,6 +4,7 @@ import '../../services/mis_api.dart';
 import '../../services/offline_store.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/guide_widgets.dart';
+import '../../widgets/edox.dart';
 import '../../widgets/pp_widgets.dart';
 import 'mis_common.dart';
 
@@ -66,31 +67,32 @@ class _MyPerformanceScreenState extends State<MyPerformanceScreen> {
       ]),
       body: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.all(12), children: [
-          SegmentedButton<String>(
+        child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: SegmentedButton<String>(
             segments: const [ButtonSegment(value: 'month', label: Text('This month')), ButtonSegment(value: 'week', label: Text('This week'))],
+            showSelectedIcon: false,
             selected: {_period},
             onSelectionChanged: (s) { setState(() => _period = s.first); _load(); },
-          ),
+          )),
           const GuideTourCard(screen: 'performance', topic: GuideContent.performance),
           const SizedBox(height: 12),
           if (_error != null)
             LoadError(_error!, onRetry: _load)
           else if (r == null || (_loading && r.isEmpty))
-            const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))
+            const Padding(padding: EdgeInsets.all(40), child: EdoxLoader())
           else ...[
             Opacity(
               opacity: _loading ? 0.6 : 1,
               child: SectionCard(
-                title: 'Performance score · ${r['periodLabel'] ?? ''}',
+                title: 'Performance score, ${r['periodLabel'] ?? ''}',
                 margin: EdgeInsets.zero,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                     Text(r['score'] == null ? '—' : (r['score'] as num).toStringAsFixed(0),
-                        style: TextStyle(color: gradeColor(r['grade']), fontSize: 44, fontWeight: FontWeight.w800, height: 1)),
+                        style: TextStyle(color: gradeColor(r['grade']), fontSize: 40, fontWeight: FontWeight.w700, height: 1)),
                     Text(' /100', style: TextStyle(color: AppColors.textMuted, fontSize: 16, fontWeight: FontWeight.w600)),
-                    const Spacer(),
-                    Pill('${r['grade']}', gradeColor(r['grade'])),
+                    const SizedBox(width: 12),
+                    Expanded(child: Align(alignment: Alignment.bottomRight, child: Pill('${r['grade']}', gradeColor(r['grade'])))),
                   ]),
                   if (r['lowData'] == true)
                     Padding(padding: const EdgeInsets.only(top: 6),
@@ -98,14 +100,14 @@ class _MyPerformanceScreenState extends State<MyPerformanceScreen> {
                   const SizedBox(height: 12),
                   _Trend(points: [for (final t in (r['trend'] as List? ?? const [])) Map<String, dynamic>.from(t as Map)]),
                   const SizedBox(height: 14),
-                  Text('HOW IT IS WORKED OUT', style: TextStyle(color: AppColors.textMuted, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+                  Text('How it is worked out', style: AppText.title),
                   const SizedBox(height: 6),
                   for (final p in parts)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Row(children: [
-                          Expanded(child: Text('${p.value['label']} · ${p.value['weight']}%',
+                          Expanded(child: Text('${p.value['label']}, ${p.value['weight']}%',
                               style: TextStyle(color: AppColors.textPrimary, fontSize: 13.5))),
                           ScoreBar(p.value['score'] as num?),
                         ]),
@@ -122,14 +124,10 @@ class _MyPerformanceScreenState extends State<MyPerformanceScreen> {
               ),
             ),
             if (weak.isNotEmpty) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: statusColor('On Hold').withValues(alpha: 0.08),
-                  border: Border.all(color: statusColor('On Hold').withValues(alpha: 0.35)),
-                  borderRadius: BorderRadius.circular(14),
-                ),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                color: AppColors.bgCard,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Biggest gain: ${weak.first.value['label']}', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
@@ -138,9 +136,9 @@ class _MyPerformanceScreenState extends State<MyPerformanceScreen> {
               ),
             ],
             const SizedBox(height: 12),
-            Text('Counts your Self Tasks, the follow-up steps handed to you, your latest HR review and open discipline cases. '
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Counts your Self Tasks, the follow-up steps handed to you, your latest HR review and open discipline cases. '
                 'Work not due yet is never counted as late. Only you, HR and super admin can see this.',
-                style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                style: TextStyle(color: AppColors.textMuted, fontSize: 12))),
           ],
         ]),
       ),

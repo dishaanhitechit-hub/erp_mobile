@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import 'api_service.dart';
 
 /// Communication API — same endpoints the web ERP uses (erp-frontend/src/lib/commApi.js).
@@ -21,13 +22,53 @@ class CommApi {
     return (r as Map)['conversationId'] as int;
   }
 
-  static Future<Map<String, dynamic>> messages(int convId, {int? beforeId}) async {
-    final r = await _get('/conversations/$convId/messages', beforeId != null ? {'beforeId': '$beforeId'} : null);
+  /// The newest page, or the one before / after a message, or the one around it.
+  static Future<Map<String, dynamic>> messages(int convId, {int? beforeId, int? afterId, int? aroundId}) async {
+    final r = await _get('/conversations/$convId/messages', {
+      'limit': aroundId == null ? '30' : '20',
+      if (beforeId != null) 'beforeId': '$beforeId',
+      if (afterId != null) 'afterId': '$afterId',
+      if (aroundId != null) 'aroundId': '$aroundId',
+    });
     return r is Map ? Map<String, dynamic>.from(r) : {'messages': [], 'hasMore': false};
   }
 
-  static Future<List<Map<String, dynamic>>> newMessages(int convId, int? afterId) async =>
-      _list(await _get('/conversations/$convId/messages/new', afterId != null ? {'afterId': '$afterId'} : null));
+  /// Messages with these words and in these dates, newest first, 30 at a time.
+  static Future<Map<String, dynamic>> searchMessages(int convId, String q, {DateTime? from, DateTime? to, int? beforeId}) async {
+    final day = DateFormat('yyyy-MM-dd');
+    final r = await _get('/conversations/$convId/search', {
+      if (q.isNotEmpty) 'q': q,
+      if (from != null) 'from': day.format(from),
+      if (to != null) 'to': day.format(to),
+      if (beforeId != null) 'beforeId': '$beforeId',
+    });
+    return r is Map ? Map<String, dynamic>.from(r) : {'messages': [], 'hasMore': false};
+  }
+
+  /// [changedWithin] (seconds): also older messages whose attachment was deleted in that time.
+  static Future<List<Map<String, dynamic>>> newMessages(int convId, int? afterId, {int? changedWithin}) async =>
+      _list(await _get('/conversations/$convId/messages/new',
+          afterId != null ? {'afterId': '$afterId', if (changedWithin != null) 'changedWithin': '$changedWithin'} : null));
+
+  /// Removes the file of one's own message for everyone. Gives back the message as it is now.
+  static Future<Map<String, dynamic>> deleteAttachment(int messageId) async =>
+      Map<String, dynamic>.from(await _api.delete('$_c/messages/$messageId/attachment') as Map);
+
+  /// "Today", "Yesterday", "Fri, 25 Dec", "25 Dec 2025"
+  static String dayName(String day) {
+    final d = DateTime.tryParse(day);
+    if (d == null) return '';
+    final n = DateTime.now(), away = DateTime(n.year, n.month, n.day).difference(DateTime(d.year, d.month, d.day)).inHours;
+    if (away.abs() < 12) return 'Today';
+    if (away > 0 && away < 36) return 'Yesterday';
+    return DateFormat(d.year == n.year ? 'EEE, d MMM' : 'd MMM yyyy').format(d);
+  }
+
+  /// "25 Dec, 3:45 PM"
+  static String dayTime(String? sent) {
+    final d = DateTime.tryParse(sent ?? '');
+    return d == null ? '' : DateFormat('d MMM, h:mm a').format(d);
+  }
 
   /// Returns true when there was no internet and the message was queued
   /// (it is sent automatically once back online).
@@ -35,6 +76,14 @@ class CommApi {
     final r = await _api.post('$_c/conversations/$convId/messages',
         body: {'content': text, 'type': 'text'}, queueOffline: true, label: 'Message', tag: 'chat:$convId');
     return r is Map && r['queued'] == true;
+  }
+
+  /// Gives back the address the file now has.
+  static Future<String?> sendFile(int convId, String path, String name, String caption, void Function(double) onProgress) async {
+    final r = await _api.uploadFiles('$_c/conversations/$convId/media',
+          fields: {if (caption.isNotEmpty) 'caption': caption}, files: [('file', path)], names: {path: name},
+          timeout: const Duration(minutes: 8), onProgress: onProgress);
+    return r is Map ? r['fileUrl'] as String? : null;
   }
 
   static Future<Map<String, dynamic>> conversation(int convId) async {
@@ -134,6 +183,14 @@ class CommApi {
     return r is Map ? Map<String, dynamic>.from(r) : {'items': [], 'unreadCount': 0};
   }
 
+  /// One page of alerts (this endpoint counts with limit / offset).
+  static Future<PageData> notificationsPage(int page, int limit) async {
+    final r = await _get('/notifications', {'limit': '$limit', 'offset': '${(page - 1) * limit}'});
+    final m = r is Map ? r : const {};
+    final total = (m['total'] as num?)?.toInt() ?? 0;
+    return PageData(m['items'] ?? const [], total: total, hasNext: page * limit < total);
+  }
+
   static List<Map<String, dynamic>> items(Map<String, dynamic> n) => _list(n, 'items');
   static Future<void> markNotificationRead(int id) => _api.post('$_c/notifications/$id/read');
   static Future<void> markAllNotificationsRead() => _api.post('$_c/notifications/read-all');
@@ -143,11 +200,18 @@ class CommApi {
   static Future<void> markAnnouncementRead(int id) => _api.post('$_c/announcements/$id/read');
 
   /// "2026-11-07 10:05:00" → "10:05" today, otherwise "07 Nov".
+  /// "14:05" part of a server time → "2:05 PM". Chat times arrive in the
+  /// office's own time and are shown as sent, like the web does.
+  static String clock(String s) {
+    final h = int.tryParse(s.substring(11, 13)) ?? 0;
+    return '${h % 12 == 0 ? 12 : h % 12}:${s.substring(14, 16)} ${h < 12 ? 'AM' : 'PM'}';
+  }
+
   static String shortTime(String? s) {
     if (s == null || s.length < 16) return '';
     final now = DateTime.now();
     final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    if (s.startsWith(today)) return s.substring(11, 16);
+    if (s.startsWith(today)) return clock(s);
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     final m = int.tryParse(s.substring(5, 7)) ?? 1;
     return '${s.substring(8, 10)} ${months[(m - 1).clamp(0, 11)]}';

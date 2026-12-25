@@ -20,12 +20,15 @@ void main() {
     expect(all['user_id_password']!.canView, isFalse);
   });
 
-  test('user without project sees Master and their own MIS work', () {
+  test('user without project sees Master and their own work (HR self-service, requests)', () {
     AccessControl.role = Roles.user;
     final sections = visibleSections.map((s) => s.key).toList();
-    expect(sections, ['master', 'mis']);
+    expect(sections, ['master', 'hr', 'support']);
+    final hr = visibleSections.firstWhere((s) => s.key == 'hr').visibleModules.map((m) => m.key).toSet();
+    // same as the web's selfService pages: everyone opens their own
+    expect(hr, {'hr_dashboard', 'hr_attendance', 'leave', 'fy_kra', 'circular', 'notice'});
     final mis = visibleSections.last.visibleModules.map((m) => m.key).toSet();
-    expect(mis, {'to_do_list', 'task_tracker', 'mis_boards', 'my_performance'});
+    expect(mis, {'reback_requests', 'delete_requests'}); // tasks have their own app
   });
 
   test('new web modules are on mobile and open a screen', () {
@@ -35,14 +38,16 @@ void main() {
       'accounting_trial_balance.VIEW': true, 'accounting_vendor_ledger.VIEW': true,
     };
     final all = {for (final s in allSections) for (final m in s.modules) m.key: m};
-    for (final k in ['bank_statement', 'fund_head', 'cash_flow', 'accounting_trial_balance', 'accounting_vendor_ledger']) {
+    expect(all['fund_head']!.canView, isTrue);
+    expect(all['fund_head']!.kind, ModuleKind.tabs);
+    for (final k in ['bank_statement', 'cash_flow', 'accounting_trial_balance', 'accounting_vendor_ledger']) {
       expect(all[k]!.canView, isTrue, reason: k);
       expect(all[k]!.available, isTrue, reason: k);
       expect(all[k]!.kind, ModuleKind.filtered, reason: k);
     }
     expect(all['accounting_vendor_ledger']!.picker!.param, 'vendor_id');
     expect(all['accounting_day_book']!.canView, isFalse);
-    expect(all['to_do_list']!.kind, ModuleKind.native);
+    expect(all['to_do_list'], isNull); // in the task app
   });
 
   test('Issues & Requests follows the server member check', () {
@@ -100,5 +105,21 @@ void main() {
     AccessControl.serverPermissions = {for (final k in all.keys) '$k.EDIT': true};
     final editable = {for (final m in all.values) if (m.canEdit) m.key};
     expect(editable, {'daily_progress_report'});
+  });
+
+  test('admin 2 opens the organisation structure and nothing else', () {
+    AccessControl.role = Roles.admin2;
+    AccessControl.serverPermissions = {};
+    expect([for (final s in visibleSections) for (final m in s.visibleModules) m.key], ['org_structure']);
+  });
+
+  test('tabs that show other people need the real permission', () {
+    AccessControl.role = Roles.user;
+    AccessControl.serverPermissions = {};
+    final kra = moduleByKey('fy_kra')!;
+    expect(kra.canView, isTrue);
+    expect(kra.visibleViews.map((v) => v.key), ['fy_kra_mine', 'fy_kra_team']);
+    AccessControl.serverPermissions = {'fy_kra.VIEW': true};
+    expect(kra.visibleViews.map((v) => v.key), ['fy_kra_mine', 'fy_kra_team', 'fy_kra_all']);
   });
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../config/access_control.dart';
 import '../../services/mis_api.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/bridge_art.dart';
 import '../../widgets/pp_widgets.dart';
 import 'followups_screen.dart';
 import 'mis_common.dart';
@@ -65,42 +66,37 @@ class _MyWorkCardState extends State<MyWorkCard> {
     final grade = _score?['grade'];
     return SectionCard(
       title: 'My Work',
-      actionLabel: AccessControl.misActionsOnMobile ? '+ Add To-Do' : 'Refresh',
+      actionLabel: AccessControl.misActionsOnMobile ? 'Add To-Do' : 'Refresh',
       onAction: AccessControl.misActionsOnMobile ? _addTask : _load,
-      child: Row(children: [
-        _tile(Icons.task_alt_rounded, 'To-Do', open == null ? '—' : '$open',
+      padding: const EdgeInsets.only(bottom: 4),
+      child: IntrinsicHeight(child: Row(children: [
+        _tile(Icons.task_alt_outlined, 'To-Do', open == null ? '—' : '$open',
             toDecide > 0 ? '$toDecide to decide' : overdue > 0 ? '$overdue overdue' : 'open',
             toDecide > 0 ? statusColor('On Hold') : overdue > 0 ? statusColor('Rejected') : null,
             () => _open(const MyTasksScreen())),
-        _tile(Icons.swap_horiz_rounded, 'Follow-ups', waiting == null ? '—' : '$waiting',
+        _tile(Icons.swap_horiz_outlined, 'Follow-ups', waiting == null ? '—' : '$waiting',
             review > 0 ? '$review to review' : 'with me', review > 0 ? statusColor('Review') : null,
             () => _open(FollowupsScreen(initialTab: review > 0 && (waiting ?? 0) == 0 ? 1 : 0))),
         _tile(Icons.view_kanban_outlined, 'Sprint', _sprintTasks == null ? '—' : '$_sprintTasks', 'my tasks', null,
             () => _open(const SprintBoardScreen())),
-        _tile(Icons.insights_rounded, 'Score', score == null ? '—' : (score as num).toStringAsFixed(0),
+        _tile(Icons.insights_outlined, 'Score', score == null ? '—' : (score as num).toStringAsFixed(0),
             grade?.toString() ?? 'this month', grade == null ? null : gradeColor('$grade'),
             () => _open(const MyPerformanceScreen())),
-      ]),
+      ])),
     );
   }
 
   Widget _tile(IconData icon, String label, String value, String sub, Color? subColor, VoidCallback onTap) => Expanded(
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-            child: Column(children: [
-              Container(
-                width: 40, height: 40,
-                decoration: BoxDecoration(color: AppColors.accent.withValues(alpha: 0.10), shape: BoxShape.circle),
-                child: Icon(icon, color: AppColors.accent, size: 21),
-              ),
-              const SizedBox(height: 6),
-              Text(value, style: TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
-              Text(label, style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+            padding: const EdgeInsets.fromLTRB(16, 2, 4, 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              num.tryParse(value) == null ? Text(value, style: AppText.hero.copyWith(fontSize: 26)) : CountUp(num.parse(value), style: AppText.hero.copyWith(fontSize: 26)),
+              const SizedBox(height: 3),
+              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.sub.copyWith(color: AppColors.textPrimary, fontWeight: FontWeight.w500)),
               Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: subColor ?? AppColors.textMuted, fontSize: 11, fontWeight: subColor != null ? FontWeight.w700 : FontWeight.w400)),
+                  style: AppText.meta.copyWith(color: subColor, fontWeight: subColor != null ? FontWeight.w600 : null)),
             ]),
           ),
         ),

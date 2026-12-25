@@ -9,7 +9,12 @@ import '../../services/offline_store.dart';
 import '../../services/task_actions.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/guide_widgets.dart';
+import '../../widgets/paged_rows.dart';
+import '../../widgets/glass_card.dart';
 import '../../widgets/pp_widgets.dart';
+import '../../widgets/flow_icons.dart';
+import '../../widgets/timeline.dart';
+import '../../widgets/edox.dart';
 import 'mis_common.dart';
 import 'team_task_panel.dart';
 
@@ -67,13 +72,13 @@ List<(DueBucket, List<Map<String, dynamic>>)> groupTasks(List<Map<String, dynami
   ];
 }
 
-class _MyTasksScreenState extends State<MyTasksScreen> {
+class _MyTasksScreenState extends State<MyTasksScreen> with PagedRows<MyTasksScreen> {
   static const _filters = {'Open': 'To Do,In Progress,On Hold', 'Done': 'Done', 'All': ''};
   /// Same tabs as the web Self Task page: All (everything I am in) · Self (only tasks I
   /// created) · Team (team tasks I created or am a member of).
   String _scope = 'my_all'; // my_all | self | team_task
   String _filter = 'Open';
-  List<Map<String, dynamic>> _items = [];
+  List<Map<String, dynamic>> get _items => rows;
   int _toDecide = 0;
   bool _loading = true;
   String? _error;
@@ -84,6 +89,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
     super.initState();
     _load();
     PendingDone.instance.addListener(_repaint);
+    NetworkStatus.instance.backOnline.addListener(_load);
     // keep running timers live
     _tick = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && _items.any((t) => t['isRunning'] == true)) setState(() {});
@@ -94,28 +100,34 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
   void dispose() {
     _tick?.cancel();
     PendingDone.instance.removeListener(_repaint);
+    NetworkStatus.instance.backOnline.removeListener(_load);
     super.dispose();
   }
 
   void _repaint() { if (mounted) setState(() {}); }
 
-  Future<void> _load() async {
+  @override
+  Future<PageData> fetchPage(int page, int limit) =>
+      MisApi.instance.myTasksPage(status: _filters[_filter], scope: _scope, page: page, limit: limit);
+
+  /// [fresh]: another tab or filter was chosen, so start at the top again.
+  Future<void> _load({bool fresh = false}) async {
     if (!mounted) return;
-    setState(() { _loading = true; _error = null; });
+    setState(() { _loading = true; _error = null; if (fresh) rows = []; });
+    var replaced = false;
     try {
-      final r = await Future.wait([
-        MisApi.instance.myTasks(status: _filters[_filter], scope: _scope),
-        MisApi.instance.taskStats().catchError((_) => <String, dynamic>{}),
-      ]);
+      final stats = MisApi.instance.taskStats().catchError((_) => <String, dynamic>{});
+      if (await reloadRows(fromStart: fresh) == null) {
+        replaced = true;
+        return;
+      }
+      final s = await stats;
       if (!mounted) return;
-      setState(() {
-        _items = r[0] as List<Map<String, dynamic>>;
-        _toDecide = ((r[1] as Map)['reopenToDecide'] as num?)?.toInt() ?? 0;
-      });
+      setState(() => _toDecide = (s['reopenToDecide'] as num?)?.toInt() ?? 0);
     } catch (e) {
       if (mounted) setState(() => _error = NetworkStatus.instance.online ? '$e' : GuideContent.offline);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && !replaced) setState(() => _loading = false);
     }
   }
 
@@ -156,7 +168,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
     final choice = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: AppColors.bgCard,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(
@@ -167,7 +179,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
           if (locked)
             const Padding(padding: EdgeInsets.symmetric(horizontal: 18), child: GuideHint(GuideContent.hintLocked))
           else ...[
-            ListTile(leading: const Icon(Icons.event_rounded), title: const Text('Change due date'),
+            ListTile(leading: const Icon(Icons.event_outlined), title: const Text('Change due date'),
                 onTap: () => Navigator.pop(c, 'due')),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -180,10 +192,10 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                   ),
               ]),
             ),
-            ListTile(leading: const Icon(Icons.chat_bubble_outline_rounded), title: const Text('Add a comment'),
+            ListTile(leading: const Icon(Icons.chat_bubble_outline_outlined), title: const Text('Add a comment'),
                 onTap: () => Navigator.pop(c, 'comment')),
           ],
-          ListTile(leading: const Icon(Icons.open_in_new_rounded), title: const Text('Open task'),
+          ListTile(leading: const Icon(Icons.open_in_new_outlined), title: const Text('Open task'),
               onTap: () => Navigator.pop(c, 'open')),
           const SizedBox(height: 6),
         ]),
@@ -247,10 +259,10 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
         return false; // the row stays; the list reloads
       },
       background: _swipeBg(status == 'To Do' ? 'Start' : 'Done',
-          status == 'To Do' ? Icons.play_arrow_rounded : Icons.check_rounded,
+          status == 'To Do' ? Icons.play_arrow : Icons.check,
           status == 'To Do' ? statusColor('In Progress') : statusColor('Done'), Alignment.centerLeft),
       secondaryBackground: _swipeBg(status == 'On Hold' ? 'Resume' : 'Pause',
-          status == 'On Hold' ? Icons.play_arrow_rounded : Icons.pause_rounded, statusColor('On Hold'), Alignment.centerRight),
+          status == 'On Hold' ? Icons.play_arrow : Icons.pause_outlined, statusColor('On Hold'), Alignment.centerRight),
       child: _TaskTile(
         task: t,
         nowMs: nowMs,
@@ -267,7 +279,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
   Widget _swipeBg(String label, IconData icon, Color color, Alignment align) => Container(
         alignment: align,
         padding: const EdgeInsets.symmetric(horizontal: 20),
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(14)),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.zero),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, color: Colors.white),
           const SizedBox(width: 6),
@@ -275,33 +287,39 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
         ]),
       );
 
-  Widget _header(DueBucket b, int count) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 10, 4, 2),
+  Widget _header(DueBucket b, int count, {bool more = false}) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('${dueBucketLabels[b]!.toUpperCase()} · $count',
+          Text('${dueBucketLabels[b]!} ($count${more ? '+' : ''})',
               style: TextStyle(
                   color: b == DueBucket.overdue ? statusColor('Cancelled') : AppColors.textSecondary,
-                  fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+                  fontSize: 13, fontWeight: FontWeight.w600)),
           if (b == DueBucket.noDate) const GuideHint(GuideContent.hintNoDueDate),
         ]),
       );
 
   Widget _list() {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final rows = <Widget>[];
+    final list = <Widget>[];
     if (_filter == 'Open') {
-      for (final (b, items) in groupTasks(_items, DateTime.now())) {
-        rows.add(_header(b, items.length));
+      final groups = groupTasks(_items, DateTime.now());
+      for (final (b, items) in groups) {
+        // the last group may go on in the next page
+        list.add(_header(b, items.length, more: hasNext && b == groups.last.$1));
         for (final t in items) {
-          rows.add(Padding(padding: const EdgeInsets.only(top: 8), child: _row(t, nowMs)));
+          list.add(_row(t, nowMs));
         }
       }
     } else {
       for (final t in _items) {
-        rows.add(Padding(padding: const EdgeInsets.only(top: 8), child: _row(t, nowMs)));
+        list.add(_row(t, nowMs));
       }
     }
-    return ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 90), children: rows);
+    list.add(moreFooter());
+    return LoadMore(
+      onMore: loadMoreRows,
+      child: ListView.builder(padding: const EdgeInsets.only(bottom: 90), itemCount: list.length, itemBuilder: (_, i) => list[i]),
+    );
   }
 
   @override
@@ -317,36 +335,41 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
               onPressed: _add,
               backgroundColor: AppColors.accent,
               foregroundColor: AppColors.onAccent,
-              icon: Icon(_scope == 'team_task' ? Icons.group_add_rounded : Icons.add_rounded),
+              icon: Icon(_scope == 'team_task' ? Icons.group_add_outlined : Icons.add),
               label: Text(_scope == 'team_task' ? 'New team task' : 'New task'),
             )
           : null,
       body: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           child: SegmentedButton<String>(
+            showSelectedIcon: false,
             segments: const [
               ButtonSegment(value: 'my_all', label: Text('All Tasks')),
               ButtonSegment(value: 'self', label: Text('Self Task')),
               ButtonSegment(value: 'team_task', label: Text('Team Task')),
             ],
             selected: {_scope},
-            onSelectionChanged: (s) { setState(() => _scope = s.first); _load(); },
+            onSelectionChanged: (s) { setState(() => _scope = s.first); _load(fresh: true); },
           ),
         ),
+        // on a small phone with large text these may scroll, so the list keeps its room
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.36),
+          child: SingleChildScrollView(child: Column(children: [
         const GuideTourCard(screen: 'tasks', topic: GuideContent.tasks),
         if (_toDecide > 0)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
             child: Material(
               color: statusColor('On Hold').withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(8),
               child: ListTile(
                 dense: true,
-                leading: Icon(Icons.hourglass_top_rounded, color: statusColor('On Hold')),
+                leading: Icon(Icons.hourglass_top_outlined, color: statusColor('On Hold')),
                 title: Text('$_toDecide reopen request${_toDecide > 1 ? 's' : ''} waiting for you',
                     style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
-                trailing: const Icon(Icons.chevron_right_rounded),
+                trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
                   await Navigator.push(context, MaterialPageRoute(builder: (_) => const ReopenRequestsScreen()));
                   _load();
@@ -354,11 +377,13 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
               ),
             ),
           ),
+          ])),
+        ),
         SizedBox(
           height: 52,
           child: ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
             children: [
               for (final f in _filters.keys)
                 Padding(
@@ -366,7 +391,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                   child: ChoiceChip(
                     label: Text(f),
                     selected: _filter == f,
-                    onSelected: (_) { setState(() => _filter = f); _load(); },
+                    onSelected: (_) { setState(() => _filter = f); _load(fresh: true); },
                   ),
                 ),
             ],
@@ -376,14 +401,14 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
           child: RefreshIndicator(
             onRefresh: _load,
             child: _loading && _items.isEmpty
-                ? const Center(child: CircularProgressIndicator())
+                ? const SkeletonRows(rows: 8, rowHeight: 76)
                 : _error != null
                     ? ListView(children: [LoadError(_error!, onRetry: _load)])
                     : _items.isEmpty
                         ? ListView(children: [
                             const SizedBox(height: 60),
                             EmptyState(
-                                icon: Icons.task_alt_rounded,
+                                icon: Icons.task_alt_outlined,
                                 title: 'Nothing here',
                                 message: _scope == 'team_task'
                                     ? 'No team tasks yet. Tap "New team task" to give one job to several people.'
@@ -413,13 +438,13 @@ class _TaskTile extends StatelessWidget {
     final team = task['isTeam'] == true;
     final Widget lead;
     if (team && !locked && status != 'Cancelled') {
-      lead = const Padding(padding: EdgeInsets.all(12), child: Icon(Icons.groups_rounded, color: teamColor, size: 22));
+      lead = const Padding(padding: EdgeInsets.all(12), child: Icon(Icons.groups_outlined, color: teamColor, size: 22));
     } else if (pendingDone) {
-      lead = Padding(padding: const EdgeInsets.all(12), child: Icon(Icons.check_circle_rounded, color: statusColor('Done'), size: 22));
+      lead = Padding(padding: const EdgeInsets.all(12), child: Icon(Icons.check_circle, color: statusColor('Done'), size: 22));
     } else if (locked) {
       lead = Padding(
         padding: const EdgeInsets.all(12),
-        child: Icon(task['reopenPending'] == true ? Icons.hourglass_top_rounded : Icons.lock_rounded,
+        child: Icon(task['reopenPending'] == true ? Icons.hourglass_top_outlined : Icons.lock_outlined,
             color: task['reopenPending'] == true ? statusColor('On Hold') : AppColors.textMuted, size: 22),
       );
     } else if (status == 'To Do' || status == 'In Progress' || status == 'On Hold') {
@@ -427,26 +452,21 @@ class _TaskTile extends StatelessWidget {
       lead = IconButton(
         tooltip: start ? 'Start' : 'Mark done',
         onPressed: canAct ? onQuick : null,
-        icon: Icon(start ? Icons.play_circle_outline_rounded : Icons.radio_button_unchecked_rounded,
+        icon: Icon(start ? Icons.play_circle_outline_outlined : Icons.radio_button_unchecked_outlined,
             color: start ? statusColor('In Progress') : AppColors.textMuted, size: 26),
       );
     } else {
-      lead = Padding(padding: const EdgeInsets.all(12), child: Icon(Icons.block_rounded, color: AppColors.textMuted, size: 22));
+      lead = Padding(padding: const EdgeInsets.all(12), child: Icon(Icons.block_outlined, color: AppColors.textMuted, size: 22));
     }
     return Material(
       color: AppColors.bgCard,
-      borderRadius: BorderRadius.circular(14),
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
         onTap: onOpen,
         onLongPress: onLongPress,
         child: Container(
           constraints: const BoxConstraints(minHeight: 60),
           padding: const EdgeInsets.fromLTRB(4, 8, 12, 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border(left: BorderSide(color: priorityColor(task['priority']), width: 4)),
-          ),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.divider))),
           child: Row(children: [
             lead,
             Expanded(
@@ -458,7 +478,8 @@ class _TaskTile extends StatelessWidget {
                         decoration: status == 'Done' || status == 'Cancelled' ? TextDecoration.lineThrough : null)),
                 const SizedBox(height: 4),
                 Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  Pill(pendingDone ? 'Done · Undo below' : status, statusColor(status)),
+                  Pill(pendingDone ? 'Done. Undo below' : status, statusColor(status)),
+                  if (task['priority'] == 'Immediate') Pill('Immediate', priorityColor('Immediate')),
                   TaskTimerText(task, nowMs: nowMs),
                   if (task['dueDate'] != null)
                     Text('Due ${fmtDateTimeParts(task['dueDate'], task['dueTime'])}',
@@ -467,7 +488,7 @@ class _TaskTile extends StatelessWidget {
                             fontSize: 11,
                             fontWeight: overdue ? FontWeight.w700 : FontWeight.w400)),
                   if (team) ...[
-                    Pill('Team · ${task['teamDone'] ?? 0}/${task['teamSize'] ?? 0} done', teamColor),
+                    Pill('Team, ${task['teamDone'] ?? 0}/${task['teamSize'] ?? 0} done', teamColor),
                     if (task['myPartStatus'] != null)
                       Text('my part: ${task['myPartStatus']}',
                           style: TextStyle(color: partColor('${task['myPartStatus']}'), fontSize: 11, fontWeight: FontWeight.w600)),
@@ -494,7 +515,7 @@ Future<bool> showAddTaskSheet(BuildContext context, {Map<String, dynamic>? task,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: AppColors.bgCard,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
     builder: (_) => TaskFormSheet(task: task, team: team),
   );
   return added == true;
@@ -592,7 +613,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: AppColors.bgCard,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
       builder: (_) => PersonPicker(
         title: 'Add team member',
         load: () async => [for (final u in await MisApi.instance.teamUsers()) if (!taken.contains(u['id'])) u],
@@ -685,7 +706,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
     return Row(children: [
       Expanded(
         child: OutlinedButton.icon(
-          icon: const Icon(Icons.event_rounded, size: 18),
+          icon: const Icon(Icons.event_outlined, size: 18),
           label: Text(d == null ? label : fmtDate(isoDay(d))),
           onPressed: () async {
             final now = DateTime.now();
@@ -698,7 +719,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
       ),
       const SizedBox(width: 8),
       OutlinedButton.icon(
-        icon: const Icon(Icons.schedule_rounded, size: 18),
+        icon: const Icon(Icons.schedule_outlined, size: 18),
         label: Text(t == null ? 'Time' : _hhmm(t)),
         onPressed: d == null
             ? null
@@ -710,7 +731,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
       if (d != null)
         IconButton(
           tooltip: 'Clear',
-          icon: const Icon(Icons.close_rounded, size: 18),
+          icon: const Icon(Icons.close, size: 18),
           onPressed: () => setState(() { setD(null); setT(null); }),
         ),
     ]);
@@ -740,7 +761,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: AppColors.bgCard,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
       builder: (_) => PersonPicker(
         title: handover ? 'Handover to' : 'Assign to',
         clearLabel: handover ? 'No one' : 'Myself',
@@ -761,11 +782,11 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
   Widget _personTile(String label, String empty, Map<String, dynamic>? who, VoidCallback onTap) => ListTile(
         contentPadding: EdgeInsets.zero,
         dense: true,
-        leading: const Icon(Icons.person_outline_rounded),
+        leading: const Icon(Icons.person_outline_outlined),
         title: Text(label, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
         subtitle: Text(who == null ? empty : '${who['name']}${who['empCode'] != null ? ' (${who['empCode']})' : ''}',
             style: TextStyle(color: AppColors.textPrimary, fontSize: 15)),
-        trailing: const Icon(Icons.chevron_right_rounded),
+        trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
       );
 
@@ -775,11 +796,11 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
         decoration: BoxDecoration(
           color: teamColor.withValues(alpha: 0.06),
           border: Border.all(color: teamColor.withValues(alpha: 0.3)),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(8),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const Icon(Icons.groups_rounded, size: 18, color: teamColor),
+            const Icon(Icons.groups_outlined, size: 18, color: teamColor),
             const SizedBox(width: 6),
             Text('Team members (${_members.length})',
                 style: const TextStyle(color: teamColor, fontWeight: FontWeight.w700)),
@@ -800,7 +821,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
                 ),
                 IconButton(
                   tooltip: 'Remove member',
-                  icon: const Icon(Icons.close_rounded, size: 18),
+                  icon: const Icon(Icons.close, size: 18),
                   onPressed: () => setState(() {
                     (m['part'] as TextEditingController).dispose();
                     _members.remove(m);
@@ -809,7 +830,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
               ]),
             ),
           const SizedBox(height: 6),
-          OutlinedButton.icon(onPressed: _addMember, icon: const Icon(Icons.person_add_alt_rounded), label: const Text('Add member')),
+          OutlinedButton.icon(onPressed: _addMember, icon: const Icon(Icons.person_add_alt_outlined), label: const Text('Add member')),
           const SizedBox(height: 4),
           Text('Each member starts and finishes their own part with a note. The task is Done when every part is done.',
               style: TextStyle(color: AppColors.textMuted, fontSize: 11.5)),
@@ -843,8 +864,8 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
           const SizedBox(height: 12),
           SegmentedButton<String>(
             segments: const [
-              ButtonSegment(value: 'Immediate', label: Text('Immediate'), icon: Icon(Icons.bolt_rounded)),
-              ButtonSegment(value: 'Scheduled', label: Text('Scheduled'), icon: Icon(Icons.event_available_rounded)),
+              ButtonSegment(value: 'Immediate', label: Text('Immediate'), icon: Icon(Icons.bolt_outlined)),
+              ButtonSegment(value: 'Scheduled', label: Text('Scheduled'), icon: Icon(Icons.event_available_outlined)),
             ],
             selected: {_priority},
             onSelectionChanged: (v) => setState(() => _priority = v.first),
@@ -894,7 +915,7 @@ class _TaskFormSheetState extends State<TaskFormSheet> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: GuideHint('${_owner!['name']} will get a WhatsApp message about this task.',
-                  icon: Icons.chat_rounded),
+                  icon: Icons.chat_outlined),
             ),
           const SizedBox(height: 14),
           FilledButton(
@@ -952,7 +973,7 @@ class _PersonPickerState extends State<PersonPicker> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: TextField(
             autofocus: true,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Search name or code'),
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search name or code'),
             onChanged: (v) => setState(() => _q = v.trim()),
           ),
         ),
@@ -968,13 +989,13 @@ class _PersonPickerState extends State<PersonPicker> {
           child: _error != null
               ? Center(child: Text(_error!, style: TextStyle(color: AppColors.textMuted)))
               : _all == null
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const EdoxLoader()
                   : ListView.builder(
                       itemCount: list.length,
                       itemBuilder: (_, i) {
                         final u = list[i];
                         return ListTile(
-                          leading: const Icon(Icons.person_rounded),
+                          leading: const Icon(Icons.person_outlined),
                           title: Text('${u['name']}'),
                           subtitle: u['empCode'] == null ? null : Text('${u['empCode']}'),
                           onTap: () => Navigator.pop(context, u),
@@ -1007,6 +1028,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     super.initState();
     _load();
     PendingDone.instance.addListener(_repaint);
+    NetworkStatus.instance.backOnline.addListener(_load);
     _tick = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && _t?['isRunning'] == true) setState(() {});
     });
@@ -1020,6 +1042,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   void dispose() {
     _tick?.cancel();
     PendingDone.instance.removeListener(_repaint);
+    NetworkStatus.instance.backOnline.removeListener(_load);
     _comment.dispose();
     super.dispose();
   }
@@ -1116,14 +1139,14 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         if (t != null && canEdit && !pendingDone) ...[
           IconButton(
             tooltip: 'Edit task',
-            icon: const Icon(Icons.edit_rounded),
+            icon: const Icon(Icons.edit_outlined),
             onPressed: _busy ? null : () async {
               if (await showAddTaskSheet(context, task: t)) _load();
             },
           ),
           IconButton(
             tooltip: 'Delete task',
-            icon: const Icon(Icons.delete_outline_rounded),
+            icon: const Icon(Icons.delete_outline_outlined),
             onPressed: _busy ? null : _delete,
           ),
         ],
@@ -1131,10 +1154,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       body: _error != null
           ? LoadError(_error!, onRetry: _load)
           : t == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const EdoxLoader()
               : RefreshIndicator(
                   onRefresh: _load,
-                  child: ListView(padding: const EdgeInsets.all(12), children: [
+                  child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
                     SectionCard(
                       title: '${t['title']}',
                       margin: EdgeInsets.zero,
@@ -1165,7 +1188,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                         const SizedBox(height: 6),
                       ]),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
                     if (t['isTeam'] == true)
                       TeamTaskPanel(
                         task: t,
@@ -1183,7 +1206,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       _kv('Estimate', t['estimatedHours'] == null ? '—' : '${t['estimatedHours']} h'),
                       if (pendingDone)
                         const GuideHint('Marked Done. Tap Undo in the message below within 5 seconds to keep working.',
-                            icon: Icons.check_circle_outline_rounded),
+                            icon: Icons.check_circle_outline_outlined),
                       if (!locked && !pendingDone) ...[
                         const SizedBox(height: 8),
                         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -1191,29 +1214,29 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             FilledButton.icon(
                               onPressed: _busy ? null : () => _run(() => api.startTask(widget.id), 'Started — time is being measured'),
                               style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-                              icon: const Icon(Icons.play_arrow_rounded), label: const Text('Start')),
+                              icon: const Icon(Icons.play_arrow), label: const Text('Start')),
                           if (status == 'In Progress' && canEdit) ...[
                             FilledButton.icon(
                               onPressed: _busy ? null : _done,
                               style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-                              icon: const Icon(Icons.check_circle_rounded), label: const Text('Done')),
+                              icon: const Icon(Icons.check_circle), label: const Text('Done')),
                             OutlinedButton.icon(
                               onPressed: _busy ? null : () => _run(() => api.setTaskStatus(widget.id, 'On Hold'), 'Paused'),
-                              icon: const Icon(Icons.pause_rounded), label: const Text('Pause')),
+                              icon: const Icon(Icons.pause_outlined), label: const Text('Pause')),
                           ],
                           if (status == 'On Hold' && canEdit) ...[
                             FilledButton.icon(
                               onPressed: _busy ? null : () => _run(() => api.startTask(widget.id), 'Resumed'),
                               style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-                              icon: const Icon(Icons.play_arrow_rounded), label: const Text('Resume')),
+                              icon: const Icon(Icons.play_arrow), label: const Text('Resume')),
                             OutlinedButton.icon(
                               onPressed: _busy ? null : _done,
-                              icon: const Icon(Icons.check_circle_outline_rounded), label: const Text('Done')),
+                              icon: const Icon(Icons.check_circle_outline_outlined), label: const Text('Done')),
                           ],
                           if (status == 'Cancelled' && canEdit)
                             OutlinedButton.icon(
                               onPressed: _busy ? null : () => _run(() => api.setTaskStatus(widget.id, 'To Do'), 'Restored'),
-                              icon: const Icon(Icons.restore_rounded), label: const Text('Restore')),
+                              icon: const Icon(Icons.restore_outlined), label: const Text('Restore')),
                         ]),
                         if (status == 'To Do')
                           GuideHint(t['canStart'] == true ? GuideContent.hintStartFirst : GuideContent.hintCannotStart),
@@ -1223,12 +1246,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     ]),
                     // ── lock + reopen ──
                     if (locked) ...[
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 8),
                       _panel('Locked', [
                         Text(GuideContent.hintLocked, style: TextStyle(color: AppColors.textPrimary)),
                         if (pending != null) ...[
                           const SizedBox(height: 8),
-                          Text('Reopen requested by ${pending['requestedByName']} · ${fmtDateTime(pending['createdAt'])}',
+                          Text('Reopen requested by ${pending['requestedByName']}, ${fmtDateTime(pending['createdAt'])}',
                               style: TextStyle(color: statusColor('On Hold'), fontWeight: FontWeight.w600)),
                           Text('“${pending['reason']}”', style: TextStyle(color: AppColors.textSecondary)),
                         ],
@@ -1240,18 +1263,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 final reason = await _ask('Request reopen', 'Why must it be reopened?');
                                 if (reason != null) _run(() => api.requestReopen(widget.id, reason), 'Request sent to a higher level');
                               },
-                              icon: const Icon(Icons.lock_open_rounded), label: const Text('Request reopen')),
+                              icon: const Icon(Icons.lock_open_outlined), label: const Text('Request reopen')),
                           if (can && t['canDecideReopen'] == true && pending != null) ...[
                             FilledButton.icon(
                               onPressed: _busy ? null : () => _run(() => api.decideReopen(pending['id'] as int, true), 'Reopened'),
                               style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-                              icon: const Icon(Icons.thumb_up_alt_rounded), label: const Text('Approve')),
+                              icon: const Icon(Icons.thumb_up_alt_outlined), label: const Text('Approve')),
                             OutlinedButton.icon(
                               onPressed: _busy ? null : () async {
                                 final note = await _ask('Reject request', 'Reason');
                                 if (note != null) _run(() => api.decideReopen(pending['id'] as int, false, note: note), 'Request rejected');
                               },
-                              icon: const Icon(Icons.thumb_down_alt_rounded), label: const Text('Reject')),
+                              icon: const Icon(Icons.thumb_down_alt_outlined), label: const Text('Reject')),
                           ],
                           if (can && t['canReopen'] == true && pending == null)
                             OutlinedButton.icon(
@@ -1259,16 +1282,17 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 final note = await _ask('Reopen task', 'Note (optional)', required: false);
                                 if (note != null) _run(() => api.reopenTask(widget.id, note: note), 'Reopened');
                               },
-                              icon: const Icon(Icons.lock_open_rounded), label: const Text('Reopen')),
+                              icon: const Icon(Icons.lock_open_outlined), label: const Text('Reopen')),
                         ]),
                       ]),
                     ],
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 8),
+                    _panel(t['isTeam'] == true ? 'Who did what' : 'Activity', [
                     if (!locked)
                       Row(children: [
                         Expanded(child: TextField(controller: _comment, decoration: const InputDecoration(hintText: 'Write a comment…'))),
                         IconButton(
-                          icon: Icon(Icons.send_rounded, color: AppColors.accent),
+                          icon: Icon(Icons.send, color: AppColors.accent),
                           onPressed: () async {
                             final text = _comment.text.trim();
                             if (text.isEmpty) return;
@@ -1280,34 +1304,19 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                         ),
                       ]),
                     const SizedBox(height: 8),
-                    if (t['isTeam'] == true)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4, bottom: 2),
-                        child: Text('FOLLOW-UP CHAIN — WHO DID WHAT',
-                            style: TextStyle(color: AppColors.textSecondary, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
-                      ),
                     // team chain reads oldest → newest; plain tasks keep newest first
-                    for (final a in (t['isTeam'] == true
-                        ? (t['activity'] as List? ?? const []).reversed
-                        : (t['activity'] as List? ?? const [])))
-                      _activity(Map<String, dynamic>.from(a as Map)),
+                    if ((t['activity'] as List? ?? const []) case final l when l.isNotEmpty)
+                      Padding(padding: const EdgeInsets.only(top: 8), child: activityTimeline(t['isTeam'] == true ? l.reversed.toList() : l)),
+                    ]),
                   ]),
                 ),
     );
   }
 
-  Widget _panel(String title, List<Widget> children) => Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: AppColors.accent.withValues(alpha: 0.06),
-          border: Border.all(color: AppColors.accent.withValues(alpha: 0.25)),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title.toUpperCase(), style: TextStyle(color: AppColors.textSecondary, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
-          const SizedBox(height: 8),
-          ...children,
-        ]),
+  Widget _panel(String title, List<Widget> children) => SectionCard(
+        title: title,
+        margin: EdgeInsets.zero,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
       );
 
   Widget _kv(String k, dynamic v) => Padding(
@@ -1379,19 +1388,19 @@ class _ReopenRequestsScreenState extends State<ReopenRequestsScreen> {
       body: _error != null
           ? LoadError(_error!, onRetry: _load)
           : rows == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const EdoxLoader()
               : rows.isEmpty
-                  ? const EmptyState(icon: Icons.verified_rounded, title: 'Nothing waiting for you')
+                  ? const EmptyState(icon: Icons.verified_outlined, title: 'Nothing waiting for you')
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView.separated(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.only(bottom: 24),
                         itemCount: rows.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 8),
                         itemBuilder: (_, i) {
                           final r = rows[i];
                           return SectionCard(
-                            title: '${r['taskCode']} · ${r['taskTitle']}',
+                            title: '${r['taskCode']}, ${r['taskTitle']}',
                             margin: EdgeInsets.zero,
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text('${r['requestedByName']} asks: “${r['reason']}”', style: TextStyle(color: AppColors.textPrimary)),
@@ -1401,10 +1410,10 @@ class _ReopenRequestsScreenState extends State<ReopenRequestsScreen> {
                                 FilledButton.icon(
                                   onPressed: () => _decide(r, true),
                                   style: FilledButton.styleFrom(backgroundColor: AppColors.accent),
-                                  icon: const Icon(Icons.thumb_up_alt_rounded), label: const Text('Approve')),
+                                  icon: const Icon(Icons.thumb_up_alt_outlined), label: const Text('Approve')),
                                 const SizedBox(width: 8),
                                 OutlinedButton.icon(onPressed: () => _decide(r, false),
-                                    icon: const Icon(Icons.thumb_down_alt_rounded), label: const Text('Reject')),
+                                    icon: const Icon(Icons.thumb_down_alt_outlined), label: const Text('Reject')),
                               ]),
                               const SizedBox(height: 6),
                             ]),
@@ -1416,43 +1425,27 @@ class _ReopenRequestsScreenState extends State<ReopenRequestsScreen> {
   }
 }
 
-Widget _activity(Map<String, dynamic> a) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(
-            switch (a['action']) {
-              'COMMENT' => Icons.chat_bubble_outline_rounded,
-              'PART_DONE' => Icons.check_circle_rounded,
-              'PART_STARTED' => Icons.play_circle_outline_rounded,
-              'PART_SENT_BACK' => Icons.undo_rounded,
-              'MEMBER_ADDED' => Icons.person_add_alt_rounded,
-              _ => Icons.history_rounded,
-            },
-            size: 16,
-            color: switch (a['action']) {
-              'PART_DONE' => statusColor('Done'),
-              'PART_SENT_BACK' => statusColor('Review'),
-              _ => AppColors.textMuted,
-            }),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(
-              '${a['userName'] ?? 'System'} · ${_actText(a)}',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
-            ),
-            if (a['comment'] != null)
-              Container(
-                margin: const EdgeInsets.only(top: 4),
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: AppColors.inputFill, borderRadius: BorderRadius.circular(8)),
-                child: Text('${a['comment']}', style: TextStyle(color: AppColors.textPrimary, fontSize: 13)),
-              ),
-            Text(fmtDateTime(a['createdAt']), style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
-          ]),
-        ),
-      ]),
-    );
+TimelineEntry _activity(Map<String, dynamic> a) {
+  final text = _actText(a), who = '${a['userName'] ?? 'System'}';
+  return TimelineEntry(
+    text.isEmpty ? who : '${text[0].toUpperCase()}${text.substring(1)}',
+    by: who, at: DateTime.tryParse('${a['createdAt'] ?? ''}')?.toLocal(), note: a['comment'] == null ? null : '${a['comment']}',
+    kind: switch (a['action']) {
+      'COMMENT' => FlowKind.comment,
+      'PART_STARTED' || 'STARTED' => FlowKind.started,
+      'PART_DONE' || 'CLOSED' => FlowKind.approved,
+      'PART_SENT_BACK' || 'REJECTED' => FlowKind.sentBack,
+      'RETURNED' => FlowKind.submitted,
+      'MEMBER_ADDED' || 'ASSIGNED' => FlowKind.assigned,
+      'HANDOFF' => FlowKind.handedOn,
+      'CREATED' => FlowKind.created,
+      'REOPEN_REQUESTED' => FlowKind.requested,
+      'REOPEN_REJECTED' => FlowKind.declined,
+      'REOPENED' || 'STATUS' => FlowKind.changed,
+      _ => FlowKind.edited,
+    },
+  );
+}
 
 String _actText(Map<String, dynamic> a) => teamActionText(a) ?? switch (a['action']) {
       'STATUS' => '${a['oldValue'] ?? ''} → ${a['newValue'] ?? ''}',
@@ -1471,4 +1464,4 @@ String _actText(Map<String, dynamic> a) => teamActionText(a) ?? switch (a['actio
     };
 
 /// Shared with the follow-up screens.
-Widget activityRow(Map<String, dynamic> a) => _activity(a);
+Widget activityTimeline(List<dynamic> list) => Timeline([for (final a in list) _activity(Map<String, dynamic>.from(a as Map))]);

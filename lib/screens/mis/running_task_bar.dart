@@ -82,7 +82,7 @@ class _BarState extends State<_Bar> {
             padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
             decoration: BoxDecoration(border: Border(top: BorderSide(color: statusColor('In Progress'), width: 2))),
             child: Row(children: [
-              Icon(Icons.timer_rounded, color: over ? statusColor('Rejected') : statusColor('In Progress'), size: 22),
+              Icon(Icons.timer_outlined, color: over ? statusColor('Rejected') : statusColor('In Progress'), size: 22),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -94,12 +94,12 @@ class _BarState extends State<_Bar> {
               IconButton(
                 tooltip: 'Pause',
                 onPressed: _busy ? null : _pause,
-                icon: Icon(Icons.pause_circle_outline_rounded, color: AppColors.textSecondary, size: 28),
+                icon: Icon(Icons.pause_circle_outline_outlined, color: AppColors.textSecondary, size: 28),
               ),
               IconButton(
                 tooltip: 'Done',
                 onPressed: _busy ? null : () => PendingDone.instance.markDone(context, t),
-                icon: Icon(Icons.check_circle_rounded, color: statusColor('Done'), size: 28),
+                icon: Icon(Icons.check_circle, color: statusColor('Done'), size: 28),
               ),
             ]),
           ),

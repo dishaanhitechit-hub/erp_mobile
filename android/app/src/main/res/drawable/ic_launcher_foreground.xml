@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Edox mark, traced from the web's edox-wordmark.png -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M37.7,33.2C39.2,30.7 41.5,29.4 44.5,29.4C44.5,29.4 66.5,29.4 66.5,29.4C69.4,29.4 71.7,30.7 73.3,33.2C73.3,33.2 82.5,47.8 82.5,47.8C84.1,50.3 84.1,52.9 82.6,55.5C82.6,55.5 71.7,74.7 71.7,74.7C70.2,77.3 68,78.6 65,78.6C65,78.6 42.8,78.6 42.8,78.6C39.8,78.6 37.6,77.3 36,74.8C36,74.8 26.1,59.1 26.1,59.1C24.6,56.6 24.6,54.1 26.1,51.6C26.1,51.6 37.7,33.2 37.7,33.2Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="30.2" android:startY="28.6" android:endX="79.2" android:endY="79.1">
+                <item android:offset="0" android:color="#1FD3DC"/>
+                <item android:offset="0.5" android:color="#0B9BA5"/>
+                <item android:offset="1" android:color="#055B64"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:pathData="M47.2,64C47.1,63 47.6,60.2 48.7,59.6C49.4,59.1 50.7,59.3 51.6,59.3C53.8,59.3 55.9,59.3 58,59.3C61.6,59.3 65.4,59.4 67.4,55.9C68.1,54.9 69.1,52.8 68,51.8C66,50.1 54.2,52.1 51,51C51.1,49.6 51.8,46.7 53.3,46.1C54.3,45.6 55.7,45.9 56.8,45.9C59.2,45.9 61.7,45.9 64.1,45.9C68.2,45.9 71.7,46.4 73.4,42C73.7,41.1 74.2,40.2 74.2,39.3C74,36.9 69.7,37.6 68.1,37.6C64.8,37.6 61.6,37.6 58.3,37.6C52.7,37.6 47.1,37 44,42.6C43.1,44.1 42.6,45.9 42,47.6C41,50.7 40,53.7 39,56.8C38,59.8 35.3,65.6 36.3,68.6C36.8,70.2 38.3,71.5 39.9,72.1C42,72.8 61.4,72.9 63.5,72.2C65.8,71.4 68.2,69 68.4,66.5C68.5,65.6 68.1,64.7 67.2,64.4C66,64 64.5,64.2 63.2,64.2C59.6,64.2 56.1,64.2 52.5,64.2C50.8,64.2 48.8,64.4 47.2,64Z"/>
+</vector>

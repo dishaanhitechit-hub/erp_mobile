@@ -31,7 +31,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('My Work'), findsOneWidget);
     expect(find.text('To-Do'), findsOneWidget);
-    expect(find.text('+ Add To-Do'), findsOneWidget);
+    expect(find.text('Add To-Do'), findsOneWidget);
     expect(find.text('Follow-ups'), findsOneWidget);
     expect(find.text('Score'), findsOneWidget);
     expect(t.takeException(), isNull);

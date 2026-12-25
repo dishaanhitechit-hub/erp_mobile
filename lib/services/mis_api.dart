@@ -20,6 +20,19 @@ class MisApi {
     return [for (final t in _items(d)) {...t, '_fetchedAt': fetched}];
   }
 
+  /// One page of [myTasks] (load as you scroll).
+  Future<PageData> myTasksPage({String? status, required String scope, required int page, required int limit}) async {
+    final p = await _api.getPage(ApiConfig.misTasks, projectScoped: false, page: page, limit: limit,
+        params: {'scope': scope, if (status != null && status.isNotEmpty) 'status': status});
+    final fetched = DateTime.now().millisecondsSinceEpoch;
+    return PageData([for (final t in _items(p.data)) {...t, '_fetchedAt': fetched}], total: p.total, hasNext: p.hasNext, savedAt: p.savedAt);
+  }
+
+  /// One page of [followups].
+  Future<PageData> followupsPage(String scope, {String? boardStatus, required int page, required int limit}) =>
+      _api.getPage(ApiConfig.misFollowups, projectScoped: false, page: page, limit: limit,
+          params: {'scope': scope, if (boardStatus != null) 'boardStatus': boardStatus});
+
   Future<Map<String, dynamic>> taskStats() async =>
       _map(await _api.get('${ApiConfig.misTasks}/stats', projectScoped: false, params: {'scope': 'mine'}));
 

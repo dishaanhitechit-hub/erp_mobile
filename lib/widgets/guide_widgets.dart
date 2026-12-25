@@ -21,7 +21,7 @@ class GuideHelpButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
         tooltip: 'Help',
-        icon: const Icon(Icons.help_outline_rounded, color: Colors.white),
+        icon: const Icon(Icons.help_outline_outlined, color: Colors.white),
         onPressed: () => showGuideHelp(context, screen: screen, topic: topic, title: title),
       );
 }
@@ -32,7 +32,7 @@ Future<void> showGuideHelp(BuildContext context,
     context: context,
     isScrollControlled: true,
     backgroundColor: AppColors.bgCard,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
     builder: (c) => DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.65,
@@ -44,7 +44,7 @@ Future<void> showGuideHelp(BuildContext context,
         ),
         const SizedBox(height: 14),
         Row(children: [
-          Icon(Icons.lightbulb_outline_rounded, color: AppColors.accent),
+          Icon(Icons.lightbulb_outline, color: AppColors.accent),
           const SizedBox(width: 8),
           Expanded(child: Text(title,
               style: TextStyle(color: AppColors.textPrimary, fontSize: 17, fontWeight: FontWeight.w700))),
@@ -60,7 +60,7 @@ Future<void> showGuideHelp(BuildContext context,
         ],
         const SizedBox(height: 18),
         OutlinedButton.icon(
-          icon: const Icon(Icons.replay_rounded),
+          icon: const Icon(Icons.replay_outlined),
           label: const Text('Show the tour again'),
           onPressed: () async {
             try {
@@ -127,13 +127,11 @@ class _GuideTourCardState extends State<GuideTourCard> {
     final s = steps[_i];
     final last = _i == steps.length - 1;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      padding: const EdgeInsets.only(top: 10),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(14, 12, 8, 6),
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
         decoration: BoxDecoration(
           color: AppColors.accent.withValues(alpha: 0.08),
-          border: Border.all(color: AppColors.accent.withValues(alpha: 0.30)),
-          borderRadius: BorderRadius.circular(14),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
@@ -165,7 +163,7 @@ class _GuideTourCardState extends State<GuideTourCard> {
 class GuideHint extends StatelessWidget {
   final String text;
   final IconData icon;
-  const GuideHint(this.text, {super.key, this.icon = Icons.info_outline_rounded});
+  const GuideHint(this.text, {super.key, this.icon = Icons.info_outline});
 
   @override
   Widget build(BuildContext context) => Padding(
