@@ -341,7 +341,7 @@ const _resources = ModuleSection(
           ErpModule(key: 'log_entry', title: 'Log Entries', endpoint: '/resource/machinery/log-entry/list',
           detail: '/resource/machinery/log-entry/details', history: '/resource/machinery/log-entry/history',
           titleKey: 'logUid', subtitleKey: 'machineryName', dateKey: 'runningDate', statusKey: 'workflowStatus',
-          metaKeys: ['partyName']),
+          metaKeys: ['runningStartTime', 'runningFinishTime']),
         ]),
       ErpModule(key: 'batching_plant', title: 'Batching Plant', icon: Icons.factory_outlined,
           endpoint: '/resource/batching/list', detail: '/resource/batching/details',

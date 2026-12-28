@@ -79,4 +79,16 @@ void main() {
     expect(r.meta, '01 Jul 2026, BRR-1');
     expect(r.haystack, contains('konark'));
   });
+
+  test('log entries show their running times, as typed on the log sheet', () {
+    final r = RowInfo({
+      'id': 5, 'logUid': '860005', 'machineryName': 'Excavator', 'partyName': 'Konark', 'runningDate': '2026-12-26',
+      'runningStartTime': '22:00', 'runningFinishTime': '01:30', 'workflowStatus': 'Draft',
+    }, moduleByKey('log_entry')!);
+    expect(r.title, '860005');
+    expect(r.meta, '26 Dec 2026, 10:00 PM, 01:30 AM');
+    // local times, never shifted like the server's own time stamps
+    expect(RecordUtils.format('runningTill', '2026-12-27T01:30'), '27 Dec 2026, 01:30 AM');
+    expect(RecordUtils.format('lastEntryTill', '2026-12-26T22:00'), '26 Dec 2026, 10:00 PM');
+  });
 }
