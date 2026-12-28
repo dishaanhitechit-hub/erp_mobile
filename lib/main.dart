@@ -23,6 +23,7 @@ void main() async {
   await Future.wait([ThemeController.instance.load(), Motion.load()]); // also sets the status-bar style
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   runApp(const ErpApp());
+  Motion.watch();
 }
 
 /// First screen: the mark builds up while the saved login is read. Never waits
