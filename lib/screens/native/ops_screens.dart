@@ -197,7 +197,10 @@ class _StockTabState extends State<_StockTab> {
             appBar: PPAppBar(title: txt(i['itemName'] ?? i['itemCode']), subtitle: 'Stock movements'),
             body: RemoteView(
               path: '/resource/stock/item-detail',
-              params: {'project_code': widget.params['project_code']!, 'item_code': '${i['itemCode']}'},
+              params: {
+                'project_code': widget.params['project_code']!, 'item_code': '${i['itemCode']}',
+                'is_asset': '${i['isAsset'] == true}', 'entries_limit': '1000', // the server sends 10 unless asked
+              },
               what: 'movements',
               builder: (c, raw) {
                 final d = asMap(raw is List && raw.isNotEmpty ? raw.first : raw);
@@ -206,14 +209,27 @@ class _StockTabState extends State<_StockTab> {
                         InfoRow(txt(e[no] ?? e['docNo'] ?? e['refNo']), sub: joinText([day(e['date'] ?? e['grnDate'] ?? e['ginDate']), e['partyName'], e['location']]),
                             value: count(e['qty'] ?? e['receivedQty'] ?? e['issuedQty']), onTap: () => showRecordSheet(c, e, txt(e[no] ?? e['docNo']))),
                     ]);
+                final ledger = asMap(d['ledger']), moves = asRows(ledger['entries']);
                 return [
                   figureSection([
                     ('Received', count(i['receivedQty']), null, null),
                     ('Issued', count(i['issuedQty']), null, null),
                     ('In stock', '${count(i['stockQty'])} ${txt(i['unit'], '')}', null, null),
                   ]),
-                  ...part('Received (GRN)', d['grnEntries'], 'grnNo'),
-                  ...part('Issued (GIN)', d['ginEntries'], 'ginNo'),
+                  if (moves.isNotEmpty)
+                    // date-wise, each line with the stock left after it
+                    ...rowSection('Movements', [
+                      for (final e in moves)
+                        InfoRow(txt(e['no']), sub: joinText([day(e['date']), e['type'] == 'GRN' ? 'Received' : 'Issued', e['storeLocation'] ?? e['useLocation'], 'Stock left ${count(e['balQty'])}']),
+                            value: e['type'] == 'GRN' ? '+${count(e['qtyIn'])}' : '−${count(e['qtyOut'])}',
+                            onTap: () => showRecordSheet(c, e, txt(e['no']))),
+                    ])
+                  else ...[
+                    ...part('Received (GRN)', d['grnEntries'], 'grnNo'),
+                    ...part('Issued (GIN)', d['ginEntries'], 'ginNo'),
+                  ],
+                  if ((ledger['total'] as num? ?? 0) > moves.length)
+                    SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(16), child: Text('Showing the first ${moves.length} of ${count(ledger['total'])}. Open the web for the rest.', textAlign: TextAlign.center, style: AppText.meta))),
                 ];
               },
             ),

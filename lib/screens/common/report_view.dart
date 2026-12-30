@@ -70,17 +70,20 @@ class ReportRow {
     final isGroup = kids.isNotEmpty;
     if (sides != null && !isGroup && r['net'] == null) {
       final (d, c) = sides;
-      if (d != 0 && c != 0 && d != c) {
+      final bal = _n(r['balance'] ?? r['runningBalance']), t = r['balanceType'];
+      final balText = bal == null ? null : '${RecordUtils.money(t == null ? bal : bal.abs())}${t == null ? '' : ' $t'}';
+      final worth = _n(r['amount']) ?? 0;
+      if (d == 0 && c == 0 && balText != null && worth == 0) {
+        right = balText; // opening balance: the balance is the figure
+      } else if (d == 0 && c == 0 && worth != 0) {
+        right = RecordUtils.money(worth); // My Ledger: a voucher that moved no bank or cash
+      } else if (d != 0 && c != 0 && d != c) {
         right = '${RecordUtils.money(d)} Dr';
         rightSub = '${RecordUtils.money(c)} Cr';
       } else {
         right = d == c ? RecordUtils.money(d) : d != 0 ? '${RecordUtils.money(d)} Dr' : '${RecordUtils.money(c)} Cr';
       }
-      final bal = _n(r['balance'] ?? r['runningBalance']);
-      if (bal != null) {
-        final t = r['balanceType'];
-        rightSub = 'Bal ${RecordUtils.money(t == null ? bal : bal.abs())}${t == null ? '' : ' $t'}';
-      }
+      if (balText != null && right != balText) rightSub = 'Bal $balText';
     } else {
       for (final k in _amounts) {
         final v = _n(k == 'total' && total is Map ? (total['available'] ?? total['balance']) : r[k]);
@@ -92,6 +95,8 @@ class ReportRow {
     }
     final subs = <String>[
       if (date != null) RecordUtils.format('date', '$date'),
+      // outstanding lists: "Advance received from client"
+      if (r['partyType'] != null && r['note'] is String && '${r['note']}'.trim().isNotEmpty) '${r['note']}'.trim(),
       if (note != null) note else if (code is String && code.isNotEmpty && code != title && !code.contains('_')) code,
       if (note == null)
         // "account", "plResult": the kind of row, meant for the program
@@ -119,6 +124,9 @@ class ReportRow {
 /// A report answer sorted into headline figures and sections of rows.
 class ReportData {
   final figures = <MapEntry<String, num>>[];
+
+  /// 'Dr' / 'Cr' of a balance figure, when the server sends the side beside it.
+  final sides = <String, String>{};
   final sections = <(String, List<ReportRow>)>[];
 
   bool get isEmpty => figures.isEmpty && sections.every((s) => s.$2.isEmpty);
@@ -147,6 +155,8 @@ class ReportData {
         if (l == 'cancelledcount' && e.value == 0) continue;
         if (figures.any((f) => f.key == k)) continue;
         figures.add(MapEntry(k, e.value));
+        final side = src['${k}Type'] ?? (k == 'closingBalance' ? src['balanceType'] : null);
+        if (side is String && side.isNotEmpty) sides[k] = side;
       }
     }
 
@@ -194,7 +204,7 @@ List<Widget> reportSlivers(BuildContext context, ReportData d,
           color: AppColors.bgCard,
           child: FigureStrip([
             for (final f in d.figures)
-              (RecordUtils.humanize(f.key), RecordUtils.figure(f.key, f.value),
+              (RecordUtils.humanize(f.key), '${RecordUtils.figure(f.key, f.value)} ${d.sides[f.key] ?? ''}'.trim(),
                 f.value < 0 ? AppColors.danger : null, null),
           ], columns: 2),
         ),
