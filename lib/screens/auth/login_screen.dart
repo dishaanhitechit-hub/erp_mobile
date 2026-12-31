@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../common/privacy_policy_screen.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/bridge_art.dart';
@@ -262,6 +263,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
         _SignInButton(busy: _loading, sheet: sheet, light: _light, onTap: _login),
         const SizedBox(height: 14),
         Text('Forgot your password? Reset it on the web.', textAlign: TextAlign.center, style: AppText.meta.copyWith(fontSize: 12.5)),
+        Center(child: TextButton(onPressed: () => PrivacyPolicyScreen.open(context), child: const Text('Privacy policy', style: TextStyle(fontSize: 12.5)))),
       ]);
 }
 

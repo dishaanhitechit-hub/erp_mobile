@@ -1,6 +1,9 @@
 class ApiConfig {
   /// Shown in Profile. The same as in pubspec.yaml (a test compares them).
-  static const String appVersion = '1.2.0';
+  static const String appVersion = '1.2.1';
+
+  /// One page for Edox and Edox Flow; also the link in Play Console.
+  static const String privacyPolicy = 'https://dishaanhitech.com/privacy-policy';
 
   // Same backend as erp-frontend (src/config/api.config.js)
   // Overridable for local testing only: --dart-define=ERP_API=http://10.0.2.2:5099

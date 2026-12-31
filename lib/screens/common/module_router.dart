@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
+import '../../services/quick_access.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/icon_styles.dart';
 import '../../widgets/glass_card.dart';
@@ -59,7 +59,7 @@ Future<void> openModule(BuildContext context, ErpModule m) async {
   }
   if (!context.mounted) return;
   final from = OpenFromRoute.rectOf(context);
-  RecentModules.instance.add(m.key);
+  ModuleUse.instance.opened(m.key);
   Navigator.push(context, OpenFromRoute(settings: RouteSettings(name: m.key), from: from, builder: (_) => screen));
 }
 
@@ -86,30 +86,3 @@ Future<void> showComingSoon(BuildContext context, ErpModule m) => showModalBotto
         ),
       ),
     );
-
-/// The modules this user opens most recently, for the top of Home.
-class RecentModules extends ValueNotifier<List<String>> {
-  RecentModules._() : super(const []);
-  static final instance = RecentModules._();
-  static const _key = 'recent_modules';
-
-  Future<void> load() async {
-    try {
-      value = (await SharedPreferences.getInstance()).getStringList(_key) ?? const [];
-    } catch (_) {}
-  }
-
-  Future<void> add(String key) async {
-    value = [key, ...value.where((k) => k != key)].take(8).toList();
-    try {
-      await (await SharedPreferences.getInstance()).setStringList(_key, value);
-    } catch (_) {}
-  }
-
-  Future<void> clear() async {
-    value = const [];
-    try {
-      await (await SharedPreferences.getInstance()).remove(_key);
-    } catch (_) {}
-  }
-}

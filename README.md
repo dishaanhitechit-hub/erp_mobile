@@ -18,6 +18,32 @@ Achievement are entered here; every other module is view only.
    flutter run
    ```
 
+## New release: build the package for Google Play
+
+1. Raise the version in `pubspec.yaml`, e.g. `version: 1.2.0+4` → `1.2.1+5`, and put
+   the first part in `ApiConfig.appVersion` (`lib/config/api.dart`) too. The number
+   after `+` must be higher than every one uploaded before: look at the highest
+   version code in Play Console → App bundle explorer. Builds made by GitHub
+   Actions use 101 and up.
+2. For calls and messages to reach a minimised app, `android/app/google-services.json`
+   must be there (from Firebase; not in git). Without it the build works, without push.
+3. Test, build and open the folder with the package:
+
+   ```bash
+   flutter test && flutter build appbundle --release && open build/app/outputs/bundle/release
+   ```
+
+4. Play Console → Edox → Testing or Production → Create new release → upload
+   `app-release.aab` → write what is new → review → roll out.
+
+Signing uses `android/key.properties` and `~/prax-erp-keys/upload.jks`, which are only
+on this Mac. Keep a safe copy: every update must be signed with the same key.
+
+To install on one phone without Play: `flutter build apk --release`, then send
+`build/app/outputs/flutter-apk/app-release.apk`.
+
+A push to `master` can also build and upload by itself: see `docs/PLAY_STORE_SETUP.md`.
+
 ## Modules
 
 The app follows the web ERP's menu, endpoints and permissions. A user sees a module
@@ -41,6 +67,12 @@ To open another module for entry: build its form in `screens/entry`, add it to
 A module without an endpoint, tabs or screen in `module_registry.dart` shows as
 "Coming soon": today Extra Work, Vendor Liability and Rental & Utilization, which have no data behind them in the ERP yet.
 My Approvals shows only to people who approve something in at least one project.
+
+## Quick access
+
+`services/quick_access.dart` picks the eight modules at the top of Home: pins, My
+Approvals for approvers, what is opened often (counts halve every two weeks), the
+entry modules, what was opened once, then common ones.
 
 ## Lists
 

@@ -5,11 +5,12 @@ import '../../config/api.dart';
 import '../../services/api_service.dart';
 import '../../services/offline_store.dart';
 import '../../services/offline_sync.dart';
+import '../../services/quick_access.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/bridge_art.dart';
 import '../../widgets/edox.dart';
 import '../../widgets/pp_widgets.dart';
-import '../common/module_router.dart';
+import '../common/privacy_policy_screen.dart';
 import '../project/project_picker.dart';
 import 'appearance_screen.dart';
 import 'live_modules_screen.dart';
@@ -72,6 +73,7 @@ class ProfileScreen extends StatelessWidget {
             ]),
             const _OfflineCard(),
             _card([
+              _tile(Icons.privacy_tip_outlined, 'Privacy policy', 'What the app collects and why', onTap: () => PrivacyPolicyScreen.open(context)),
               _tile(Icons.info_outline, 'App version', ApiConfig.appVersion),
               _tile(Icons.logout_outlined, 'Log out', null, danger: true, onTap: () async {
                 final unsent = Outbox.instance.items.length;
@@ -91,7 +93,7 @@ class ProfileScreen extends StatelessWidget {
                 );
                 if (ok != true) return;
                 await api.logout();
-                await RecentModules.instance.clear();
+                await ModuleUse.instance.clear();
                 if (context.mounted) {
                   Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil('/login', (_) => false);
                 }

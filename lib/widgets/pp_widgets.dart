@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../services/offline_store.dart';
 import '../config/module_registry.dart';
 import '../screens/common/module_router.dart';
+import '../screens/entry/record_actions.dart';
 import '../services/api_service.dart';
 import '../services/pins.dart';
 import '../theme/app_theme.dart';
@@ -305,6 +306,7 @@ Future<void> showModuleMenu(BuildContext context, ErpModule m) async {
           title: Text(pinned ? 'Unpin from Home' : 'Pin to Home'),
           onTap: () => Navigator.pop(c, 'pin'),
         ),
+        if (canAddRecord(m)) ListTile(leading: Icon(Icons.add, color: AppColors.accent), title: Text('New ${m.title}'), onTap: () => Navigator.pop(c, 'new')),
         ListTile(leading: Icon(Icons.open_in_new, color: AppColors.accent), title: const Text('Open'), onTap: () => Navigator.pop(c, 'open')),
         const SizedBox(height: 8),
       ]),
@@ -313,6 +315,7 @@ Future<void> showModuleMenu(BuildContext context, ErpModule m) async {
   if (!context.mounted) return;
   if (pick == 'pin') await togglePin(context, Pins.modules, m.key, m.title, 'Home');
   if (pick == 'open' && context.mounted) await openModule(context, m);
+  if (pick == 'new' && context.mounted) await openEntryForm(context, m);
 }
 
 /// Pin in the header of a module's page.

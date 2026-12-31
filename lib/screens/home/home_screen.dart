@@ -4,19 +4,17 @@ import '../../config/access_control.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
 import '../../services/pins.dart';
+import '../../services/quick_access.dart';
 import '../../theme/app_theme.dart';
-import '../../theme/icon_styles.dart';
 import '../../widgets/pp_widgets.dart';
 import '../../services/comm_notifier.dart';
 import '../../widgets/site_art.dart';
-import '../common/module_router.dart';
 import '../common/record_pins.dart';
 import '../common/notification_links.dart';
-import '../entry/record_actions.dart';
 import '../modules/section_screen.dart';
 import '../project/project_picker.dart';
 
-/// Home: the project you are in, what you used last, then
+/// Home: the project you are in, quick access, then
 /// every section of the ERP you can open.
 class HomeScreen extends StatelessWidget {
   final VoidCallback onSearch;
@@ -28,12 +26,13 @@ class HomeScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([api, IssueAccess.changed, ApprovalAccess.changed]),
       builder: (context, _) {
-        final sections = visibleSections;
+        // My Approvals always stands in Quick access: no section for one icon
+        final sections = [for (final s in visibleSections) if (s.key != 'approvals') s];
         final top = MediaQuery.paddingOf(context).top;
         return CustomScrollView(slivers: [
               SliverPersistentHeader(pinned: true, delegate: _HeaderDelegate(top: top, project: api.currentProject, onSearch: onSearch)),
-              const SliverToBoxAdapter(child: _Entry()),
-              const SliverToBoxAdapter(child: _Recent()),
+              const SliverToBoxAdapter(child: _Quick()),
+              const SliverToBoxAdapter(child: _PinnedRecords()),
               if (sections.isEmpty)
                 SliverToBoxAdapter(
                   child: EmptyState(
@@ -64,80 +63,47 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-/// What this user can enter from the phone, one tap away.
-class _Entry extends StatelessWidget {
-  const _Entry();
-  static const _all = {'daily_progress_report': 'Site photos', 'dlr': 'New DLR', 'job_achievement': 'Quantities', 'indent': 'New indent'};
+/// Eight modules one tap away, chosen by [quickAccess].
+class _Quick extends StatelessWidget {
+  const _Quick();
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: ApiService.instance, // the rights change with the project
+        // also when the rights change with the project
+        listenable: Listenable.merge([ApiService.instance, ApprovalAccess.changed, ModuleUse.instance, Pins.modules]),
         builder: (context, _) {
-          final mods = [for (final e in _all.entries) if (moduleByKey(e.key) case final m? when m.canEdit) (m, e.value)];
+          final mods = quickAccess();
           if (mods.isEmpty) return const SizedBox.shrink();
           return SectionCard(
-            title: 'Enter today\'s work',
-            child: Column(children: [
-              for (var r = 0; r < mods.length; r += 2) ...[
-                if (r > 0) const SizedBox(height: 10),
-                Row(children: [
-                  for (var c = r; c < r + 2; c++) ...[
-                    if (c > r) const SizedBox(width: 10),
-                    Expanded(child: c < mods.length ? _button(context, mods[c].$1, mods[c].$2) : const SizedBox()),
-                  ],
-                ]),
-              ],
+            title: 'Quick access',
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              ModuleGrid(modules: mods),
+              if (Pins.modules.value.isEmpty)
+                Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 4), child: Text('Press and hold any module to keep it here.', style: AppText.meta)),
             ]),
           );
         },
       );
-
-  static Widget _button(BuildContext context, ErpModule m, String label) => OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(52),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          alignment: Alignment.centerLeft,
-          foregroundColor: AppColors.textPrimary,
-          side: BorderSide(color: AppColors.divider),
-        ),
-        onPressed: () => canAddRecord(m) ? openEntryForm(context, m) : openModule(context, m),
-        icon: Icon(styled(m.icon), color: sectionColor(m.section), size: 24),
-        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-      );
 }
 
-/// What the user pinned, then what they opened last (without the pinned ones).
-class _Recent extends StatelessWidget {
-  const _Recent();
-  static List<ErpModule> _open(List<String> keys) => [for (final k in keys) if (moduleByKey(k) case final m? when m.canView) m];
+/// Bills, orders and other records the user pinned.
+class _PinnedRecords extends StatelessWidget {
+  const _PinnedRecords();
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([RecentModules.instance, Pins.modules, RecordPins.instance]),
+        listenable: Listenable.merge([ApiService.instance, RecordPins.instance]),
         builder: (context, _) {
-          final pinned = _open(Pins.modules.value);
-          final recent = [for (final m in _open(RecentModules.instance.value)) if (m.available && !Pins.modules.has(m.key)) m].take(4).toList();
-          return Column(children: [
-            if (visiblePins() case final records when records.isNotEmpty)
-              SectionCard(
-                title: 'Pinned records',
-                actionLabel: records.length > 4 ? 'View all ${records.length}' : null,
-                onAction: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PinnedRecordsScreen())),
-                padding: EdgeInsets.zero,
-                child: Column(children: [for (final p in records.take(4)) PinnedRecordRow(p, key: ValueKey(p.key))]),
-              ),
-            if (pinned.isNotEmpty) SectionCard(title: 'Pinned modules', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), child: ModuleGrid(modules: pinned)),
-            if (recent.length > 1)
-              SectionCard(
-                title: 'Recently used',
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  ModuleGrid(modules: recent),
-                  if (pinned.isEmpty)
-                    Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 4), child: Text('Press and hold a module to pin it to the top.', style: AppText.meta)),
-                ]),
-              ),
-          ]);
+          final records = visiblePins();
+          if (records.isEmpty) return const SizedBox.shrink();
+          return SectionCard(
+            title: 'Pinned records',
+            actionLabel: records.length > 4 ? 'View all ${records.length}' : null,
+            onAction: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PinnedRecordsScreen())),
+            padding: EdgeInsets.zero,
+            child: Column(children: [for (final p in records.take(4)) PinnedRecordRow(p, key: ValueKey(p.key))]),
+          );
         },
       );
 }

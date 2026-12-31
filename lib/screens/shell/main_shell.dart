@@ -4,7 +4,6 @@ import '../../services/api_service.dart';
 import '../../services/call_service.dart';
 import '../../services/calm.dart';
 import '../../theme/app_theme.dart';
-import '../common/module_router.dart';
 import '../common/notification_links.dart';
 import '../home/home_screen.dart';
 import '../modules/modules_screen.dart';
@@ -20,6 +19,7 @@ import '../../services/offline_store.dart';
 import '../../services/pins.dart';
 import '../../services/dpr_queue.dart';
 import '../../services/offline_sync.dart';
+import '../../services/quick_access.dart';
 
 /// Bottom-nav shell (4 tabs and the project switch).
 class MainShell extends StatefulWidget {
@@ -37,7 +37,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     super.initState();
     // First launch after login: ask for the working project.
     Calm.watch();
-    RecentModules.instance.load();
+    ModuleUse.instance.load();
     Pins.loadAll();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       // a call must ring, with its sound, also while a project is being chosen
