@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../../config/access_control.dart';
 import '../../services/api_service.dart';
+import '../../services/call_service.dart';
 import '../../services/calm.dart';
 import '../../theme/app_theme.dart';
 import '../common/module_router.dart';
@@ -20,7 +20,6 @@ import '../../services/offline_store.dart';
 import '../../services/pins.dart';
 import '../../services/dpr_queue.dart';
 import '../../services/offline_sync.dart';
-import '../../services/task_actions.dart';
 
 /// Bottom-nav shell (4 tabs and the project switch).
 class MainShell extends StatefulWidget {
@@ -41,6 +40,10 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     RecentModules.instance.load();
     Pins.loadAll();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // a call must ring, with its sound, also while a project is being chosen
+      await CommNotifier.instance.init();
+      if (!mounted) return;
+      CallService.instance.start();
       if (ApiService.instance.projectCode == null && mounted) await showProjectPicker(context);
       // after the project, so Android's notification question does not cover the picker
       if (mounted) CommNotifier.instance.start();
@@ -54,7 +57,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     Outbox.instance.flush();
     Future.delayed(const Duration(seconds: 8), OfflineSync.instance.autoSync);
-    if (AccessControl.tasksOnMobile) RunningTask.instance.refresh(); // sticky timer bar if a task clock is running
     refreshIssueAccess(); // show "Issues & Requests" only to its members
     refreshApprovalAccess(); // and Approvals only to approvers
   }
@@ -68,7 +70,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       Outbox.instance.flush();
       DprQueue.instance.flush();
       OfflineSync.instance.autoSync();
-      if (AccessControl.tasksOnMobile) RunningTask.instance.refresh();
     } else if (state == AppLifecycleState.paused) {
       CommNotifier.instance.sendHeartbeat(); // "online, in background"
       CommNotifier.instance.setForeground(false);

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../config/access_control.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
@@ -11,11 +10,6 @@ import '../../widgets/pp_widgets.dart';
 import '../project/project_picker.dart';
 import '../dpr/dpr_screens.dart';
 import '../issues/issues_screen.dart';
-import '../mis/followups_screen.dart';
-import '../mis/my_tasks_screen.dart';
-import '../mis/performance_screen.dart';
-import '../mis/sprint_board_screen.dart';
-import '../native/hr_screens.dart';
 import '../native/ops_screens.dart';
 import '../native/trace_screens.dart';
 import '../planning/planning_screens.dart';
@@ -25,10 +19,6 @@ import 'tabs_screen.dart';
 
 /// Hand-built screens for [ModuleKind.native] modules, by module key.
 Widget? nativeScreen(String key, [ErpModule? m]) => switch (key) {
-      'to_do_list' when AccessControl.tasksOnMobile => const MyTasksScreen(),
-      'task_tracker' when AccessControl.tasksOnMobile => const FollowupsScreen(),
-      'mis_boards' when AccessControl.tasksOnMobile => const SprintBoardScreen(),
-      'my_performance' when AccessControl.tasksOnMobile => const MyPerformanceScreen(),
       'issue_tracker' => const IssuesScreen(),
       'job_achievement' => JobAchievementScreen(canEdit: m?.canEdit ?? false),
       'micro_planning' => const MicroPlanScreen(),
@@ -40,10 +30,6 @@ Widget? nativeScreen(String key, [ErpModule? m]) => switch (key) {
       'accounting_health' => const AccountingHealthScreen(),
       'roles_and_user_assignment' => const RolesScreen(),
       'traceability_workbench' => const TraceabilityScreen(),
-      'hr_dashboard' => const HrDashboardScreen(),
-      'hr_attendance' => AttendanceScreen(module: m ?? moduleByKey(key)!),
-      'leave' => LeaveScreen(module: m ?? moduleByKey(key)!),
-      'org_structure' => const OrgStructureScreen(),
       _ => null,
     };
 

@@ -17,9 +17,12 @@ class RemoteView extends StatefulWidget {
   final bool projectScoped;
   final String what;
 
+  /// Loads again when this says so, e.g. after an approval further in.
+  final Listenable? reloadOn;
+
   /// Slivers for the answer.
   final List<Widget> Function(BuildContext context, dynamic data) builder;
-  const RemoteView({super.key, required this.path, this.params, this.projectScoped = false, required this.what, required this.builder});
+  const RemoteView({super.key, required this.path, this.params, this.projectScoped = false, required this.what, this.reloadOn, required this.builder});
   @override
   State<RemoteView> createState() => _RemoteViewState();
 }
@@ -39,11 +42,13 @@ class _RemoteViewState extends State<RemoteView> with AutomaticKeepAliveClientMi
     super.initState();
     _load();
     NetworkStatus.instance.backOnline.addListener(_load);
+    widget.reloadOn?.addListener(_load);
   }
 
   @override
   void dispose() {
     NetworkStatus.instance.backOnline.removeListener(_load);
+    widget.reloadOn?.removeListener(_load);
     super.dispose();
   }
 

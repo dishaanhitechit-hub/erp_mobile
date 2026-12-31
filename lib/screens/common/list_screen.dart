@@ -5,12 +5,14 @@ import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
 import '../../services/offline_store.dart';
 import '../../services/pins.dart';
+import '../../services/record_changes.dart';
 import '../../services/record_utils.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/highlight.dart';
 import '../../widgets/pp_widgets.dart';
 import '../../widgets/edox.dart';
+import '../entry/record_actions.dart';
 import 'detail_screen.dart';
 import 'period_filter.dart';
 import 'record_pins.dart';
@@ -30,6 +32,13 @@ class ListScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: PPAppBar(title: module.title, subtitle: projectLine(module), actions: [PinAction(module)]),
+        floatingActionButton: canAddRecord(module)
+            ? FloatingActionButton.extended(
+                onPressed: () => openEntryForm(context, module),
+                icon: const Icon(Icons.add),
+                label: Text('New ${module.title}'),
+              )
+            : null,
         body: ModuleListBody(module: module),
       );
 }
@@ -94,12 +103,14 @@ class _ModuleListBodyState extends State<ModuleListBody> with AutomaticKeepAlive
     super.initState();
     _reload();
     NetworkStatus.instance.backOnline.addListener(_reload);
+    RecordChanges.of(m.key).addListener(_reload);
     RecordPins.instance.addListener(_onPins);
   }
 
   @override
   void dispose() {
     NetworkStatus.instance.backOnline.removeListener(_reload);
+    RecordChanges.of(m.key).removeListener(_reload);
     RecordPins.instance.removeListener(_onPins);
     _debounce?.cancel();
     _search.dispose();
@@ -442,7 +453,7 @@ class _ModuleListBodyState extends State<ModuleListBody> with AutomaticKeepAlive
                   title: _filtering ? 'No matching records' : 'No records yet',
                   message: _filtering
                       ? _period != null && _q.isEmpty ? 'Nothing dated ${_period!.label}. Choose other dates.' : 'Check the spelling, or clear the search and filters.'
-                      : m.projectScoped ? 'Nothing has been entered for this project.' : null,
+                      : canAddRecord(m) ? 'Tap New ${m.title} to enter the first one.' : m.projectScoped ? 'Nothing has been entered for this project.' : null,
                 ),
           if (_filtering && !_loadingAll) Center(child: TextButton(onPressed: _clear, child: const Text('Show all records'))),
         ]),

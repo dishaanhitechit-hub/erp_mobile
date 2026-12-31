@@ -29,12 +29,12 @@ void main() {
     expect(all['promise_schedule']!.detail, '/project-mgmt/planning/promise');
   });
 
-  test('planning is view only on mobile for now (entry = tasks + DPR)', () {
+  test('of planning only Job Achievement is entered on mobile', () {
     AccessControl.role = Roles.user;
     AccessControl.serverPermissions = {for (final k in keys) '$k.EDIT': true};
     final all = {for (final s in allSections) for (final m in s.modules) m.key: m};
     for (final k in keys) {
-      expect(all[k]!.canEdit, isFalse, reason: k);
+      expect(all[k]!.canEdit, k == 'job_achievement', reason: k);
       expect(all[k]!.canView, isTrue, reason: k);
     }
   });

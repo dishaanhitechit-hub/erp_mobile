@@ -68,6 +68,12 @@ class ChatFiles {
     return [for (final x in list.take(10)) await _of(x)];
   }
 
+  /// One photo, for a form.
+  static Future<ChatFile?> onePhoto() async {
+    final x = await _images.pickImage(source: ImageSource.gallery, maxWidth: _side, maxHeight: _side, imageQuality: _quality);
+    return x == null ? null : _of(x);
+  }
+
   /// Larger files come back with their size but are not copied.
   static Future<List<ChatFile>> documents() async {
     final list = await _files.invokeListMethod<Map>('pick', chatFileLimit) ?? const [];
@@ -188,11 +194,12 @@ class ChatUpload {
   final int convId;
   final ChatFile file;
   final String caption;
+  final int? replyTo;
 
   /// 0 to 1. Only the bar under this message listens to it.
   final progress = ValueNotifier<double>(0);
   String? error;
-  ChatUpload(this.convId, this.file, this.caption);
+  ChatUpload(this.convId, this.file, this.caption, {this.replyTo});
 }
 
 /// Files being sent, one after the other. They go on when the chat is closed.
@@ -208,8 +215,8 @@ class ChatUploads extends ChangeNotifier {
 
   List<ChatUpload> of(int convId) => [for (final u in _list) if (u.convId == convId) u];
 
-  void send(int convId, List<ChatFile> files, String caption) {
-    for (final (i, f) in files.indexed) { _list.add(ChatUpload(convId, f, i == 0 ? caption : '')); }
+  void send(int convId, List<ChatFile> files, String caption, {int? replyTo}) {
+    for (final (i, f) in files.indexed) { _list.add(ChatUpload(convId, f, i == 0 ? caption : '', replyTo: i == 0 ? replyTo : null)); }
     notifyListeners();
     _run();
   }
@@ -243,7 +250,7 @@ class ChatUploads extends ChangeNotifier {
         final u = _list.where((u) => u.error == null).firstOrNull;
         if (u == null) break;
         try {
-          final url = await CommApi.sendFile(u.convId, u.file.path, u.file.name, u.caption, (p) => u.progress.value = p);
+          final url = await CommApi.sendFile(u.convId, u.file.path, u.file.name, u.caption, (p) => u.progress.value = p, replyTo: u.replyTo);
           if (u.file.isImage && url != null) await ChatPictures.keep(url, File(u.file.path));
           await onSent?.call(u.convId);
           discard(u);

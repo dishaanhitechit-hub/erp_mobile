@@ -431,7 +431,10 @@ class AppTheme {
         backgroundColor: p.bgCard, selectedColor: p.accent, showCheckmark: false,
         side: BorderSide(color: p.line),
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(6))),
-        labelStyle: TextStyle(color: p.textSecondary, fontSize: 13, fontWeight: FontWeight.w500),
+        // filter chips ask this one also when selected
+        labelStyle: TextStyle(
+            color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? AppColors.onAccent : p.textSecondary),
+            fontSize: 13, fontWeight: FontWeight.w500),
         secondaryLabelStyle: TextStyle(color: AppColors.onAccent, fontSize: 13, fontWeight: FontWeight.w600),
       ),
       inputDecorationTheme: InputDecorationTheme(

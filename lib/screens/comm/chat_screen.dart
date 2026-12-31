@@ -16,6 +16,7 @@ import '../common/attachment_view.dart';
 import '../common/session.dart';
 import 'chat_search_screen.dart';
 import 'group_screens.dart';
+import 'people_picker.dart';
 
 /// One conversation: message history, live updates (polling, like the web)
 /// and a send box.
@@ -41,6 +42,9 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _error;
   Map<String, dynamic>? _info; // type, members, myRole
   final _chosen = <ChatFile>[]; // files that go with the next message
+  Map<String, dynamic>? _replyTo; // the message being answered
+  final _typing = ValueNotifier<String>(''); // who else is writing
+  DateTime _toldTyping = DateTime(2000);
 
   int? get _lastId => _messages.isEmpty ? null : _messages.last['id'] as int?;
 
@@ -64,15 +68,40 @@ class _ChatScreenState extends State<ChatScreen> {
     CommNotifier.instance.dismiss(chat: widget.conversationId);
     _poll = Timer.periodic(const Duration(seconds: 3), (_) {
       final s = WidgetsBinding.instance.lifecycleState;
-      if (s == null || s == AppLifecycleState.resumed) _fetchNew(); // not while minimised
+      if (s != null && s != AppLifecycleState.resumed) return; // not while minimised
+      _fetchNew();
+      _checkTyping();
     });
     _scroll.addListener(_onScroll);
+    _input.addListener(_onInput);
     Outbox.instance.addListener(_onOutbox);
     ChatUploads.instance.addListener(_onOutbox);
     ChatUploads.instance.onSent = _onSent;
     ChatFiles.recovered(widget.conversationId).then(_choose);
     Outbox.instance.delivered.addListener(_fetchNew);
     NetworkStatus.instance.backOnline.addListener(_onBackOnline);
+  }
+
+  String _was = '';
+
+  /// Tells the others that something is being written, at most every 3 seconds.
+  void _onInput() {
+    final now = _input.text;
+    if (now == _was) return; // only the cursor moved
+    final wrote = now.isNotEmpty;
+    _was = now;
+    if (!wrote || DateTime.now().difference(_toldTyping).inSeconds < 3 || !NetworkStatus.instance.online) return;
+    _toldTyping = DateTime.now();
+    unawaited(CommApi.setTyping(widget.conversationId).catchError((_) {}));
+  }
+
+  Future<void> _checkTyping() async {
+    try {
+      final who = await CommApi.typing(widget.conversationId);
+      if (mounted) _typing.value = who.isEmpty ? '' : '${who.join(', ')} ${who.length == 1 ? 'is' : 'are'} typing';
+    } catch (_) {
+      if (mounted) _typing.value = '';
+    }
   }
 
   bool get _atEnd => !_hasNewer && (!_scroll.hasClients || _scroll.position.pixels - _scroll.position.minScrollExtent < 80);
@@ -180,9 +209,11 @@ class _ChatScreenState extends State<ChatScreen> {
     NetworkStatus.instance.backOnline.removeListener(_onBackOnline);
     _poll?.cancel();
     _input.dispose();
+    _focus.dispose();
     _scroll.dispose();
     _away.dispose();
     _unseen.dispose();
+    _typing.dispose();
     CommNotifier.instance.check(); // refresh unread badges
     super.dispose();
   }
@@ -364,22 +395,77 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _send() async {
     final text = _input.text.trim();
     if (_chosen.isNotEmpty) {
-      ChatUploads.instance.send(widget.conversationId, [..._chosen], text);
+      ChatUploads.instance.send(widget.conversationId, [..._chosen], text, replyTo: _replyTo?['id'] as int?);
       _input.clear();
-      setState(_chosen.clear);
+      setState(() { _chosen.clear(); _replyTo = null; });
       _stay();
       return;
     }
     if (text.isEmpty || _sending) return;
-    setState(() => _sending = true);
+    // emptied at once: what is typed while this one is on its way must stay
+    final reply = _replyTo;
+    _input.clear();
+    setState(() { _sending = true; _replyTo = null; });
     try {
-      final queued = await CommApi.sendMessage(widget.conversationId, text);
-      _input.clear();
+      final queued = await CommApi.sendMessage(widget.conversationId, text, replyTo: reply?['id'] as int?);
       if (!queued) await _fetchNew();
+      if (queued) _stay();
     } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (!mounted) return;
+      // back into the box, before anything typed meanwhile
+      _input.text = [text, _input.text].where((t) => t.isNotEmpty).join('\n');
+      _input.selection = TextSelection.collapsed(offset: _input.text.length);
+      _replyTo ??= reply;
+      _say(e.message);
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  /// Press and hold on a message.
+  Future<void> _menu(Map<String, dynamic> m) async {
+    HapticFeedback.mediumImpact();
+    final text = m['attachmentDeletedAt'] != null && m['content'] == 'Deleted an attachment' ? '' : '${m['content'] ?? ''}'.trim();
+    final sendable = text.isNotEmpty || m['fileUrl'] != null;
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SheetHandle(),
+          ListTile(leading: Icon(Icons.reply, color: AppColors.accent), title: const Text('Reply'), onTap: () => Navigator.pop(c, 'reply')),
+          if (text.isNotEmpty) ListTile(leading: Icon(Icons.copy, color: AppColors.accent), title: const Text('Copy text'), onTap: () => Navigator.pop(c, 'copy')),
+          if (sendable) ListTile(leading: Icon(Icons.shortcut, color: AppColors.accent), title: const Text('Forward'), onTap: () => Navigator.pop(c, 'forward')),
+          if (m['isMine'] == true && m['fileUrl'] != null)
+            ListTile(leading: Icon(Icons.delete_outline, color: AppColors.danger), title: const Text('Delete attachment'), onTap: () => Navigator.pop(c, 'delete')),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (!mounted) return;
+    switch (pick) {
+      case 'reply':
+        setState(() => _replyTo = m);
+        _focus.requestFocus();
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: text));
+        if (mounted) _say('Copied');
+      case 'forward':
+        await _forward(m['id'] as int);
+      case 'delete':
+        await _deleteFile(m);
+    }
+  }
+
+  final _focus = FocusNode();
+
+  Future<void> _forward(int id) async {
+    final to = await pickPeople(context, title: 'Forward to', action: 'Send', exclude: {ApiService.instance.userId ?? 0});
+    if (to == null || to.isEmpty || !mounted) return;
+    try {
+      await CommApi.forward(id, [for (final p in to) (p['userId'] as num).toInt()]);
+      if (mounted) _say('Sent to ${to.length == 1 ? to.first['userName'] : '${to.length} people'}');
+    } on ApiException catch (e) {
+      if (mounted) _say(e.message);
     }
   }
 
@@ -398,6 +484,8 @@ class _ChatScreenState extends State<ChatScreen> {
         key: ValueKey(m['id']), msg: m, found: _found != null && m['id'] == _found,
         showName: m['isMine'] != true && (before == null || newDay || before['senderId'] != m['senderId']),
         onDeleteFile: m['isMine'] == true && m['fileUrl'] != null ? () => _deleteFile(m) : null,
+        onHold: m['id'] is int ? () => _menu(m) : null, // only what the server has
+        onReplyTap: m['replyToId'] is int ? () => _open(m['replyToId'] as int) : null,
       );
       return newDay ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_Day(day), bubble]) : bubble;
     }
@@ -482,6 +570,13 @@ class _ChatScreenState extends State<ChatScreen> {
               padding: const EdgeInsets.fromLTRB(2, 8, 6, 8),
               color: AppColors.bgCard,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
+                ValueListenableBuilder(
+                  valueListenable: _typing,
+                  builder: (_, who, __) => who.isEmpty
+                      ? const SizedBox.shrink()
+                      : Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 6), child: Text(who, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.meta))),
+                ),
+                if (_replyTo case final r?) _ReplyBar(r, onClose: () => setState(() => _replyTo = null)),
                 if (_chosen.isNotEmpty)
                   _ChosenFiles(_chosen, onRemove: (f) { setState(() => _chosen.remove(f)); ChatUploads.forget(f); }),
                 Row(children: [
@@ -493,6 +588,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   Expanded(
                     child: TextField(
                       controller: _input,
+                      focusNode: _focus,
                       minLines: 1,
                       maxLines: 5,
                       textCapitalization: TextCapitalization.sentences,
@@ -509,6 +605,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                   const SizedBox(width: 6),
                   IconButton.filled(
+                    tooltip: 'Send',
                     style: IconButton.styleFrom(backgroundColor: AppColors.accent),
                     onPressed: _sending ? null : _send,
                     icon: _sending
@@ -575,8 +672,9 @@ class _Bubble extends StatelessWidget {
   final Map<String, dynamic> msg;
   final bool showName;
   final VoidCallback? onDeleteFile; // only for one's own files
+  final VoidCallback? onHold, onReplyTap;
   final bool found; // the search result
-  const _Bubble({super.key, required this.msg, required this.showName, this.onDeleteFile, this.found = false});
+  const _Bubble({super.key, required this.msg, required this.showName, this.onDeleteFile, this.onHold, this.onReplyTap, this.found = false});
 
   @override
   Widget build(BuildContext context) {
@@ -602,7 +700,9 @@ class _Bubble extends StatelessWidget {
               style: TextStyle(color: AppColors.accent, fontSize: 12, fontWeight: FontWeight.w700)),
         ),
       if (reply is Map)
-        Container(
+        GestureDetector(
+          onTap: onReplyTap,
+          child: Container(
           margin: const EdgeInsets.only(bottom: 5),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           decoration: BoxDecoration(
@@ -611,6 +711,7 @@ class _Bubble extends StatelessWidget {
           ),
           child: Text('${reply['senderName'] ?? ''}: ${reply['content'] ?? reply['fileName'] ?? ''}',
               maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          ),
         ),
       if (upload != null) ...[
         if (upload.file.isImage)
@@ -668,7 +769,9 @@ class _Bubble extends StatelessWidget {
 
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
+      child: GestureDetector(
+        onLongPress: onHold,
+        child: Container(
         constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
         margin: EdgeInsets.only(top: showName ? 8 : 3, bottom: 1),
         padding: const EdgeInsets.fromLTRB(11, 7, 11, 6),
@@ -682,9 +785,34 @@ class _Bubble extends StatelessWidget {
           ),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: body),
+        ),
       ),
     );
   }
+}
+
+/// Above the message box: which message is being answered.
+class _ReplyBar extends StatelessWidget {
+  final Map<String, dynamic> msg;
+  final VoidCallback onClose;
+  const _ReplyBar(this.msg, {required this.onClose});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 0, 6),
+        child: Row(children: [
+          Icon(Icons.reply, size: 18, color: AppColors.accent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Replying to ${msg['isMine'] == true ? 'yourself' : msg['senderName'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: AppText.meta.copyWith(color: AppColors.accent, fontWeight: FontWeight.w600)),
+              Text('${msg['content'] ?? msg['fileName'] ?? 'Attachment'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.meta),
+            ]),
+          ),
+          IconButton(tooltip: 'Do not reply to it', onPressed: onClose, icon: Icon(Icons.close, size: 20, color: AppColors.textSecondary)),
+        ]),
+      );
 }
 
 /// Under a message the server refused: why, and Retry / Delete.

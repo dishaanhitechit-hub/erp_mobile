@@ -39,26 +39,37 @@ class _IncomingCallScreenState extends State<IncomingCallScreen> {
     _buzz = Timer.periodic(const Duration(milliseconds: 1200), (_) => HapticFeedback.heavyImpact());
     _poll = Timer.periodic(const Duration(seconds: 2), (_) => _checkStillRinging());
     CallService.ring(widget.call); // ringtone (cancelled on accept / decline / timeout)
+    CallService.instance.answerNow.addListener(_answerNow);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _answerNow());
+  }
+
+  void _answerNow() {
+    if (!mounted || _busy || CallService.instance.answerNow.value != _id) return;
+    CallService.instance.answerNow.value = null;
+    _accept();
   }
 
   @override
   void dispose() {
+    CallService.instance.answerNow.removeListener(_answerNow);
     _poll?.cancel();
     _buzz?.cancel();
-    CallService.cancelRingNotification(_id);
+    _missed ? CallService.missed(widget.call) : CallService.cancelRingNotification(_id);
     CallLockScreen.leave();
     super.dispose();
   }
 
   Future<void> _checkStillRinging() async {
     try {
-      final d = await CommApi.callDetail(_id);
-      final me = ApiService.instance.userId;
-      final mine = (d?['participants'] as List? ?? []).whereType<Map>().where((p) => p['userId'] == me).firstOrNull;
-      final over = d == null || !['ringing', 'active'].contains(d['status']) || (mine != null && mine['state'] != 'ringing');
-      if (over && mounted && !_busy) Navigator.pop(context);
+      if (await CallService.stillRinging(_id)) return;
+      final elsewhere = await CallService.answeredElsewhere(_id);
+      if (!mounted || _busy) return;
+      _missed = !elsewhere; // answered or declined on the computer is not missed
+      Navigator.pop(context);
     } catch (_) {}
   }
+
+  bool _missed = false;
 
   Future<void> _decline() async {
     setState(() => _busy = true);
@@ -76,8 +87,14 @@ class _IncomingCallScreenState extends State<IncomingCallScreen> {
       await CommApi.answerCall(_id);
     } on ApiException catch (e) {
       if (mounted) {
+        // the caller may still be there: let the user try again
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-        Navigator.pop(context);
+        if (e.unreachable) {
+          setState(() => _busy = false);
+          _poll = Timer.periodic(const Duration(seconds: 2), (_) => _checkStillRinging());
+        } else {
+          Navigator.pop(context);
+        }
       }
       return;
     }
@@ -112,11 +129,11 @@ class _IncomingCallScreenState extends State<IncomingCallScreen> {
             ),
             const Spacer(flex: 2),
             Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-              _RoundAction(icon: Icons.call_end, color: _endRed, label: 'Decline', onTap: _busy ? null : _decline),
+              _RoundAction(icon: Icons.call_end, color: _endRed, name: 'Decline', onTap: _busy ? null : _decline),
               _RoundAction(
                 icon: _video ? Icons.videocam_outlined : Icons.call_outlined,
                 color: _acceptGreen,
-                label: 'Accept',
+                name: 'Accept',
                 onTap: _busy ? null : _accept,
               ),
             ]),
@@ -155,11 +172,15 @@ class _CallScreenState extends State<CallScreen> {
       isVideo: widget.video,
       myId: ApiService.instance.userId ?? 0,
       names: widget.names,
+      outgoing: widget.outgoing,
     )..addListener(_onChange);
+    CallService.instance.callOpened(widget.callId);
     for (final e in widget.names.entries) {
       if (e.key != ApiService.instance.userId) _call.peers[e.key] = CallPeer(e.key, e.value, widget.outgoing ? 'ringing' : 'connecting');
     }
-    _call.start();
+    _call.start().then((_) {
+      if (mounted && _call.endedReason == null && _call.micOn) CallLockScreen.talking(_title, video: _call.hasLocalVideo);
+    });
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -169,8 +190,13 @@ class _CallScreenState extends State<CallScreen> {
     if (!mounted) return;
     if (_call.endedReason != null && !_closing) {
       _closing = true;
+      CallLockScreen.silent();
       Future.delayed(const Duration(milliseconds: 1200), () {
-        if (mounted) Navigator.of(context).maybePop();
+        if (!mounted) return;
+        // also when a question or the people list is open above the call
+        final route = ModalRoute.of(context);
+        if (route != null) Navigator.of(context).popUntil((r) => r == route || r.isFirst);
+        Navigator.of(context).maybePop();
       });
     }
     setState(() {});
@@ -182,6 +208,8 @@ class _CallScreenState extends State<CallScreen> {
     _call.removeListener(_onChange);
     if (_call.endedReason == null) _call.hangUp();
     _call.dispose();
+    CallLockScreen.silent();
+    CallService.instance.callClosed(widget.callId);
     CallLockScreen.leave();
     super.dispose();
   }
@@ -370,7 +398,7 @@ class _CallScreenState extends State<CallScreen> {
           _CtrlButton(icon: Icons.person_add_alt_1_outlined, label: 'Add', onTap: ended ? null : _addPeople),
         ]),
         const SizedBox(height: 22),
-        _RoundAction(icon: Icons.call_end, color: _endRed, onTap: ended ? null : _hangUp),
+        _RoundAction(icon: Icons.call_end, color: _endRed, name: 'End call', written: false, onTap: ended ? null : _hangUp),
       ]),
     );
   }
@@ -504,45 +532,68 @@ class _CtrlButton extends StatelessWidget {
   const _CtrlButton({required this.icon, required this.label, this.active = false, this.onTap});
 
   @override
-  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
-        Material(
-          color: active ? Colors.white : Colors.white.withValues(alpha: 0.14),
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Icon(icon, color: active ? _bg : Colors.white, size: 24),
-            ),
+  Widget build(BuildContext context) => _WholeButton(
+        name: label,
+        onTap: onTap,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(shape: BoxShape.circle, color: active ? Colors.white : Colors.white.withValues(alpha: 0.14)),
+            child: Icon(icon, color: active ? _bg : Colors.white, size: 24),
           ),
-        ),
-        const SizedBox(height: 6),
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
-      ]);
+          const SizedBox(height: 6),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+        ]),
+      );
 }
 
 class _RoundAction extends StatelessWidget {
   final IconData icon;
   final Color color;
-  final String? label;
+  final String name; // for screen readers, also when it is not written
+  final bool written;
   final VoidCallback? onTap;
-  const _RoundAction({required this.icon, required this.color, this.label, this.onTap});
+  const _RoundAction({required this.icon, required this.color, required this.name, this.written = true, this.onTap});
 
   @override
-  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
-        Material(
-          color: onTap == null ? color.withValues(alpha: 0.4) : color,
-          shape: const CircleBorder(),
+  Widget build(BuildContext context) => _WholeButton(
+        name: name,
+        onTap: onTap,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(shape: BoxShape.circle, color: onTap == null ? color.withValues(alpha: 0.4) : color),
+            child: Icon(icon, color: Colors.white, size: 32),
+          ),
+          if (written) ...[
+            const SizedBox(height: 8),
+            Text(name, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
+          ],
+        ]),
+      );
+}
+
+/// The circle and the word under it are one button.
+class _WholeButton extends StatelessWidget {
+  final String name;
+  final VoidCallback? onTap;
+  final Widget child;
+  const _WholeButton({required this.name, required this.onTap, required this.child});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        enabled: onTap != null,
+        label: name,
+        excludeSemantics: true,
+        onTap: onTap,
+        child: Material(
+          type: MaterialType.transparency,
           child: InkWell(
-            customBorder: const CircleBorder(),
+            borderRadius: BorderRadius.circular(16),
             onTap: onTap,
-            child: Padding(padding: const EdgeInsets.all(20), child: Icon(icon, color: Colors.white, size: 32)),
+            child: Padding(padding: const EdgeInsets.all(6), child: child),
           ),
         ),
-        if (label != null) ...[
-          const SizedBox(height: 8),
-          Text(label!, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
-        ],
-      ]);
+      );
 }

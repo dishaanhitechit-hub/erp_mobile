@@ -114,7 +114,7 @@ class PPAppBar extends StatelessWidget implements PreferredSizeWidget {
               IconButton(
                 tooltip: 'Back',
                 icon: const Icon(Icons.arrow_back, color: Colors.white),
-                onPressed: () => Navigator.pop(context),
+                onPressed: () => Navigator.maybePop(context), // a form with unsaved entries asks first
               ),
             SizedBox(width: canPop ? 4 : 16),
             Expanded(

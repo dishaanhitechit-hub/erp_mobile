@@ -78,7 +78,7 @@ void main() {
     AccessControl.role = 'user';
     AccessControl.serverPermissions = {'extra_work.VIEW': true};
     final soon = [for (final s in allSections) ...s.modules.where((m) => !m.available)];
-    expect(soon.map((m) => m.key), ['extra_work', 'am_rental_utilization', 'vendor_liability', 'it_office_asset', 'travel_expense']);
+    expect(soon.map((m) => m.key), ['extra_work', 'am_rental_utilization', 'vendor_liability']);
     await t.pumpWidget(MaterialApp(home: Scaffold(body: ModuleGrid(modules: [soon.first]))));
     expect(find.text('Coming soon'), findsOneWidget);
     expect(moduleScreen(soon.first), isNull);

@@ -4,6 +4,7 @@ import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
 import '../../services/offline_store.dart';
 import '../../services/pins.dart';
+import '../../services/record_changes.dart';
 import '../../services/record_utils.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/flow_icons.dart';
@@ -11,6 +12,7 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/highlight.dart';
 import '../../widgets/pp_widgets.dart';
 import '../../widgets/timeline.dart';
+import '../entry/record_actions.dart';
 import 'attachment_view.dart';
 import 'print_view_screen.dart';
 import 'record_pins.dart';
@@ -31,7 +33,7 @@ class DetailScreen extends StatefulWidget {
 
 class _DetailScreenState extends State<DetailScreen> {
   late Map<String, dynamic> _data = widget.record;
-  bool _loading = false;
+  bool _loading = false, _fresh = false;
   String? _error;
   DateTime? _savedAt; // set when showing the offline copy
   List<TrailStep>? _trail;
@@ -47,11 +49,13 @@ class _DetailScreenState extends State<DetailScreen> {
     super.initState();
     _load();
     NetworkStatus.instance.backOnline.addListener(_load);
+    RecordChanges.of(m.key).addListener(_load);
   }
 
   @override
   void dispose() {
     NetworkStatus.instance.backOnline.removeListener(_load);
+    RecordChanges.of(m.key).removeListener(_load);
     _scrolled.dispose();
     super.dispose();
   }
@@ -69,6 +73,7 @@ class _DetailScreenState extends State<DetailScreen> {
       final rec = d is List ? (d.isNotEmpty ? d.first : null) : d;
       setState(() {
         _savedAt = saved;
+        _fresh = saved == null && rec is Map;
         if (rec is Map) _data = {...widget.record, ...Map<String, dynamic>.from(rec)};
       });
     } on ApiException catch (e) {
@@ -130,6 +135,8 @@ class _DetailScreenState extends State<DetailScreen> {
           ),
         ],
       ),
+      // only for the record as the server has it now, never for an offline copy
+      bottomNavigationBar: entryBases.containsKey(m.key) && _fresh ? RecordActions(module: m, record: _data) : null,
       body: NotificationListener<ScrollNotification>(
         onNotification: (n) {
           if (n.metrics.axis == Axis.vertical) _scrolled.value = n.metrics.pixels > 64;

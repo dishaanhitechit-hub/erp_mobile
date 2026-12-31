@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
-import '../config/access_control.dart';
 import 'api_service.dart';
 import 'call_service.dart';
 import 'comm_api.dart';
@@ -55,8 +54,10 @@ class CommNotifier extends ChangeNotifier {
   /// Android can report one tap twice (as the launch and as a tap), and hands
   /// out the same launch again when the app is reopened from the recent apps:
   /// each notification is opened once.
-  Future<void> _onTap(String? payload) async {
-    if (payload == null || payload.startsWith('call:')) return; // the ringing screen opens by itself
+  Future<void> _onTap(NotificationResponse? r) async {
+    final payload = r?.payload;
+    if (payload == null) return;
+    if (CallService.callOf(payload) case final id?) return CallService.instance.openedFromTray(id, answer: r!.actionId == CallService.answerAction);
     if (payload == _opened) return;
     _opened = payload;
     try {
@@ -89,9 +90,9 @@ class CommNotifier extends ChangeNotifier {
   Future<void> init() async {
     if (_ready || kIsWeb) return;
     _ready = true;
-    await _initPlugin(_plugin, onTap: (r) => _onTap(r.payload));
+    await initPlugin(_plugin, onTap: _onTap);
     final launch = await _plugin.getNotificationAppLaunchDetails();
-    if (launch?.didNotificationLaunchApp ?? false) _onTap(launch!.notificationResponse?.payload);
+    if (launch?.didNotificationLaunchApp ?? false) _onTap(launch!.notificationResponse);
     try {
       await Workmanager().initialize(commBackgroundDispatcher);
     } catch (_) {/* not supported on this platform */}
@@ -100,13 +101,13 @@ class CommNotifier extends ChangeNotifier {
   /// Single-colour status-bar icon (res/drawable/ic_stat_erp.xml).
   static const icon = 'ic_stat_erp';
 
-  static Future<void> _initPlugin(FlutterLocalNotificationsPlugin p,
+  static Future<void> initPlugin(FlutterLocalNotificationsPlugin p,
       {void Function(NotificationResponse)? onTap}) async {
     const settings = InitializationSettings(
       android: AndroidInitializationSettings(icon),
       iOS: DarwinInitializationSettings(),
     );
-    await p.initialize(settings: settings, onDidReceiveNotificationResponse: onTap);
+    await p.initialize(settings: settings, onDidReceiveNotificationResponse: onTap, onDidReceiveBackgroundNotificationResponse: onTrayAction);
   }
 
   /// Call after login (and on app start when already logged in).
@@ -240,7 +241,7 @@ class CommNotifier extends ChangeNotifier {
       seen.alerts.add(id);
       if (n['type'] == 'incoming_call') continue; // calls ring separately (see CallService)
       // the task app tells about these itself; here they are only in Alerts
-      if (!AccessControl.tasksOnMobile && isTask('${n['type'] ?? ''}')) continue;
+      if (isTask('${n['type'] ?? ''}')) continue;
       final title = '${n['title'] ?? 'Notification'}', body = '${n['body'] ?? ''}', type = '${n['type'] ?? ''}';
       toShow.add((_alertId(id), title, body, detailsFor(type, body), {'type': type, 'data': n['data'] is Map ? n['data'] : const {}, 'alertId': id}));
     }
@@ -376,7 +377,7 @@ void commBackgroundDispatcher() {
     try {
       if (!await ApiService.instance.isLoggedIn()) return true;
       final plugin = FlutterLocalNotificationsPlugin();
-      await CommNotifier._initPlugin(plugin);
+      await CommNotifier.initPlugin(plugin);
       await CommNotifier.runCheck(plugin, ringCalls: true);
     } catch (_) {}
     await backgroundRefresh();

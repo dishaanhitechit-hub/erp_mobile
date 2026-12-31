@@ -8,11 +8,9 @@ import 'services/motion.dart';
 import 'services/offline_store.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/consent/consent_screen.dart';
-import 'screens/mis/running_task_bar.dart';
 import 'screens/shell/main_shell.dart';
 import 'widgets/edox.dart';
 import 'widgets/offline_banner.dart';
-import 'config/access_control.dart';
 import 'config/api.dart';
 
 void main() async {
@@ -118,7 +116,7 @@ class ErpApp extends StatelessWidget {
               data: MediaQuery.of(context).copyWith(disableAnimations: less || MediaQuery.disableAnimationsOf(context)),
               child: child!,
             ),
-            child: OfflineBanner(child: AccessControl.tasksOnMobile ? RunningTaskBar(child: child ?? const SizedBox()) : child ?? const SizedBox()),
+            child: OfflineBanner(child: child ?? const SizedBox()),
           ),
         ),
         routes: {

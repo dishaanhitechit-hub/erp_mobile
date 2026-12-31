@@ -5,17 +5,18 @@ import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
 import '../../services/pins.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/icon_styles.dart';
 import '../../widgets/pp_widgets.dart';
 import '../../services/comm_notifier.dart';
 import '../../widgets/site_art.dart';
 import '../common/module_router.dart';
 import '../common/record_pins.dart';
 import '../common/notification_links.dart';
+import '../entry/record_actions.dart';
 import '../modules/section_screen.dart';
 import '../project/project_picker.dart';
-import '../mis/my_work_card.dart';
 
-/// Home: the project you are in, your own work, what you used last, then
+/// Home: the project you are in, what you used last, then
 /// every section of the ERP you can open.
 class HomeScreen extends StatelessWidget {
   final VoidCallback onSearch;
@@ -31,7 +32,7 @@ class HomeScreen extends StatelessWidget {
         final top = MediaQuery.paddingOf(context).top;
         return CustomScrollView(slivers: [
               SliverPersistentHeader(pinned: true, delegate: _HeaderDelegate(top: top, project: api.currentProject, onSearch: onSearch)),
-              if (AccessControl.tasksOnMobile) const SliverToBoxAdapter(child: MyWorkCard()),
+              const SliverToBoxAdapter(child: _Entry()),
               const SliverToBoxAdapter(child: _Recent()),
               if (sections.isEmpty)
                 SliverToBoxAdapter(
@@ -61,6 +62,48 @@ class HomeScreen extends StatelessWidget {
       },
     );
   }
+}
+
+/// What this user can enter from the phone, one tap away.
+class _Entry extends StatelessWidget {
+  const _Entry();
+  static const _all = {'daily_progress_report': 'Site photos', 'dlr': 'New DLR', 'job_achievement': 'Quantities', 'indent': 'New indent'};
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: ApiService.instance, // the rights change with the project
+        builder: (context, _) {
+          final mods = [for (final e in _all.entries) if (moduleByKey(e.key) case final m? when m.canEdit) (m, e.value)];
+          if (mods.isEmpty) return const SizedBox.shrink();
+          return SectionCard(
+            title: 'Enter today\'s work',
+            child: Column(children: [
+              for (var r = 0; r < mods.length; r += 2) ...[
+                if (r > 0) const SizedBox(height: 10),
+                Row(children: [
+                  for (var c = r; c < r + 2; c++) ...[
+                    if (c > r) const SizedBox(width: 10),
+                    Expanded(child: c < mods.length ? _button(context, mods[c].$1, mods[c].$2) : const SizedBox()),
+                  ],
+                ]),
+              ],
+            ]),
+          );
+        },
+      );
+
+  static Widget _button(BuildContext context, ErpModule m, String label) => OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(52),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.centerLeft,
+          foregroundColor: AppColors.textPrimary,
+          side: BorderSide(color: AppColors.divider),
+        ),
+        onPressed: () => canAddRecord(m) ? openEntryForm(context, m) : openModule(context, m),
+        icon: Icon(styled(m.icon), color: sectionColor(m.section), size: 24),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      );
 }
 
 /// What the user pinned, then what they opened last (without the pinned ones).

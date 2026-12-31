@@ -4,7 +4,9 @@ import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/pp_widgets.dart';
 import '../../widgets/edox.dart';
-import '../mis/mis_common.dart';
+import '../../services/photo_stamp.dart' show nowIst;
+import '../../widgets/action_kit.dart';
+import '../../widgets/entry_form.dart' show BottomBar;
 
 /// Planning on mobile (same backend as the web app, /project-mgmt/planning):
 ///  • Job Achievement — site engineer enters today's done quantities against
@@ -69,10 +71,11 @@ class _DayTab extends StatefulWidget {
 
 class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
   final _api = ApiService.instance;
-  DateTime _day = DateTime.now();
+  DateTime _day = nowIst(); // the server counts days in India time
   Map<String, dynamic>? _data;
   String? _err;
   bool _loading = true, _saving = false, _onlyToday = true;
+  DateTime? _savedAt; // set when this is the offline copy
   final _qty = <String, TextEditingController>{};
   final _loc = <String, TextEditingController>{};
 
@@ -93,20 +96,30 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
     super.dispose();
   }
 
+  /// Pulling down must not throw away what was typed.
+  Future<void> _refresh() async {
+    if (_typed().isNotEmpty && !await confirmAction(context, title: 'Discard the quantities you typed?', yes: 'Discard', danger: true)) return;
+    if (mounted) await _load();
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _err = null;
     });
     try {
-      final d = await _api.get('$_base/achievement/day-sheet', params: {'date': isoDay(_day)});
+      DateTime? saved;
+      final d = await _api.get('$_base/achievement/day-sheet', params: {'date': isoDay(_day)}, onCached: (t) => saved = t);
       for (final c in [..._qty.values, ..._loc.values]) {
         c.dispose();
       }
       _qty.clear();
       _loc.clear();
       if (!mounted) return;
-      setState(() => _data = d is Map ? Map<String, dynamic>.from(d) : {});
+      setState(() {
+        _savedAt = saved;
+        _data = d is Map ? Map<String, dynamic>.from(d) : {};
+      });
     } on ApiException catch (e) {
       if (mounted) setState(() => _err = e.message);
     } catch (e) {
@@ -124,23 +137,14 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
   TextEditingController _c(Map<String, TextEditingController> m, String k) => m.putIfAbsent(k, TextEditingController.new);
 
   Future<void> _pickDay() async {
-    final now = DateTime.now();
+    final now = nowIst();
     final d = await showDatePicker(context: context, initialDate: _day, firstDate: DateTime(now.year - 1), lastDate: now);
     if (d == null || !mounted) return;
-    if (_typed().isNotEmpty && !await _confirm('Discard the quantities you typed?')) return;
+    if (_typed().isNotEmpty && !await confirmAction(context, title: 'Discard the quantities you typed?', yes: 'Discard', danger: true)) return;
+    if (!mounted) return;
     setState(() => _day = d);
     _load();
   }
-
-  Future<bool> _confirm(String msg) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(content: Text(msg), actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('No')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Yes')),
-        ]),
-      ) ??
-      false;
 
   /// activityKey → typed qty (only filled rows).
   Map<String, double> _typed() => {
@@ -158,7 +162,9 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
     setState(() => _saving = true);
     List warnings = const [];
     final ok = await runAction(context, () async {
-      final r = await _api.post('$_base/achievement/entries', body: {
+      final dynamic r;
+      try {
+        r = await _api.post('$_base/achievement/entries', body: {
         'projectCode': _api.projectCode,
         'entryDate': isoDay(_day),
         'entries': [
@@ -166,6 +172,10 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
             {'activityKey': e.key, 'qty': e.value, if (_c(_loc, e.key).text.trim().isNotEmpty) 'location': _c(_loc, e.key).text.trim()},
         ],
       });
+      } on ApiException catch (e) {
+        // a second save would count the quantities twice
+        throw e.code == 408 ? ApiException('No answer from the server. Pull down to see whether it was saved before trying again.', 408) : e;
+      }
       if (r is Map && r['warnings'] is List) warnings = r['warnings'] as List;
     }, 'Saved');
     if (!mounted) return;
@@ -183,7 +193,7 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
   }
 
   Future<void> _deleteEntry(Map e) async {
-    if (!await _confirm('Delete ${fmtQty(e['qty'])} entered on ${fmtDate(e['entryDate'])}?')) return;
+    if (!await confirmAction(context, title: 'Delete ${fmtQty(e['qty'])} entered on ${fmtDate(e['entryDate'])}?', yes: 'Delete', danger: true)) return;
     if (!mounted) return;
     if (await runAction(context, () => _api.delete('$_base/achievement/entries/${e['id']}'), 'Deleted')) _load();
   }
@@ -192,12 +202,23 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
   Widget build(BuildContext context) {
     super.build(context);
     final rows = _rows;
-    final shown = _onlyToday ? rows.where((r) => r['inPlanToday'] == true || (r['entries'] as List? ?? []).isNotEmpty).toList() : rows;
-    return Column(children: [
+    // the web's rule: planned now, or with a target for this week or month
+    final shown = _onlyToday
+        ? rows.where((r) => r['inPlanToday'] == true || (r['monthTarget'] ?? 0) != 0 || (r['weekTarget'] ?? 0) != 0 || (r['entries'] as List? ?? []).isNotEmpty || (_qty['${r['activityKey']}']?.text.isNotEmpty ?? false)).toList()
+        : rows;
+    final canType = widget.canEdit && _savedAt == null, typed = _typed().length;
+    return PopScope(
+      canPop: typed == 0 && !_saving,
+      onPopInvokedWithResult: (done, _) async {
+        if (done || _saving) return;
+        final nav = Navigator.of(context);
+        if (await confirmAction(context, title: 'Leave without saving?', message: 'The quantities you typed will be lost.', yes: 'Leave', danger: true)) nav.pop();
+      },
+      child: Column(children: [
       Material(
         color: AppColors.bgCard,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: SizedBox(width: double.infinity, child: Wrap(spacing: 8, runSpacing: 4, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
             OutlinedButton.icon(
               onPressed: _loading ? null : _pickDay,
@@ -205,20 +226,21 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
               label: Text(DateFormat('EEE, d MMM yyyy').format(_day)),
             ),
             FilterChip(
-              label: const Text('In plan today'),
+              label: const Text('Planned now'),
               selected: _onlyToday,
               onSelected: (v) => setState(() => _onlyToday = v),
             ),
           ])),
         ),
       ),
+      if (_savedAt != null) SavedCopyNote(savedAt: _savedAt!),
       Expanded(
         child: _loading
             ? const EdoxLoader()
             : _err != null
                 ? LoadError(_err!, onRetry: _load)
                 : RefreshIndicator(
-                    onRefresh: _load,
+                    onRefresh: _refresh,
                     child: shown.isEmpty
                         ? ListView(children: [
                             Padding(
@@ -226,7 +248,7 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
                               child: Text(
                                 rows.isEmpty
                                     ? 'No approved L1 Schedule for this project yet.'
-                                    : 'Nothing planned for this day. Turn off "In plan today" to see every activity.',
+                                    : 'Nothing planned for this day. Turn off "Planned now" to see every activity.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: AppColors.textSecondary),
                               ),
@@ -239,24 +261,20 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
                           ),
                   ),
       ),
-      if (widget.canEdit && rows.isNotEmpty)
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      if (canType && rows.isNotEmpty)
+        BottomBar(
             child: SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: _saving ? null : _save,
+                onPressed: _saving || typed == 0 ? null : _save,
                 icon: _saving
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.save_outlined),
-                label: const Text('Save quantities'),
+                label: Text(typed == 0 ? 'Type a quantity to save' : 'Save $typed ${typed == 1 ? 'quantity' : 'quantities'}'),
               ),
             ),
-          ),
         ),
-    ]);
+    ]));
   }
 
   Widget _row(Map<String, dynamic> r) {
@@ -287,7 +305,7 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
                   child: Text('${fmtQty(e['qty'])} $unit${e['location'] != null ? ', ${e['location']}' : ''}'
                       '${e['createdBy'] != null ? ', ${e['createdBy']}' : ''}', style: const TextStyle(fontSize: 13)),
                 ),
-                if (widget.canEdit)
+                if (widget.canEdit && _savedAt == null)
                   IconButton(
                     tooltip: 'Delete entry',
                     visualDensity: VisualDensity.compact,
@@ -296,13 +314,14 @@ class _DayTabState extends State<_DayTab> with AutomaticKeepAliveClientMixin {
                   ),
               ]),
             ),
-          if (widget.canEdit) ...[
-            const SizedBox(height: 8),
+          if (widget.canEdit && _savedAt == null) ...[
+            const SizedBox(height: 10),
             Row(children: [
               Expanded(
                 flex: 2,
                 child: TextField(
                   controller: _c(_qty, key),
+                  onChanged: (_) => setState(() {}), // the button counts them
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(isDense: true, labelText: 'Done today', suffixText: '$unit'),
                 ),

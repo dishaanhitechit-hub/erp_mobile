@@ -269,10 +269,10 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
     load();
   }
 
-  Future<void> _chatMenu(String id, String name) async {
+  Future<void> _chatMenu(String id, String name, bool muted) async {
     HapticFeedback.mediumImpact();
     final pinned = Pins.chats.has(id);
-    final yes = await showModalBottomSheet<bool>(
+    final pick = await showModalBottomSheet<String>(
       context: context,
       builder: (c) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -281,13 +281,26 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
           ListTile(
             leading: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined, color: AppColors.accent),
             title: Text(pinned ? 'Unpin chat' : 'Pin to top'),
-            onTap: () => Navigator.pop(c, true),
+            onTap: () => Navigator.pop(c, 'pin'),
+          ),
+          ListTile(
+            leading: Icon(muted ? Icons.volume_up_outlined : Icons.volume_off_outlined, color: AppColors.accent),
+            title: Text(muted ? 'Turn notifications on' : 'Turn notifications off'),
+            onTap: () => Navigator.pop(c, 'mute'),
           ),
           const SizedBox(height: 8),
         ]),
       ),
     );
-    if (yes == true && mounted) await togglePin(context, Pins.chats, id, name, 'the top');
+    if (!mounted) return;
+    if (pick == 'pin') await togglePin(context, Pins.chats, id, name, 'the top');
+    if (pick != 'mute') return;
+    try {
+      await CommApi.mute(int.parse(id), !muted);
+      load();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   Future<void> _newChat() async {
@@ -308,6 +321,7 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
       backgroundColor: AppColors.bg,
       floatingActionButton: FloatingActionButton(
         heroTag: 'newChat',
+        tooltip: 'New chat or group',
         backgroundColor: AppColors.accent,
         onPressed: _newMenu,
         child: const Icon(Icons.edit_square, color: Colors.white),
@@ -336,7 +350,7 @@ class _ChatsTabState extends _LoaderState<_ChatsTab, List<Map<String, dynamic>>>
             return ListTile(
               key: ValueKey(c['conversationId']),
               tileColor: AppColors.bgCard,
-              onLongPress: () => _chatMenu('${c['conversationId']}', name),
+              onLongPress: () => _chatMenu('${c['conversationId']}', name, c['isMuted'] == true),
               onTap: () => _open(c['conversationId'] as int, name,
                   subtitle: type == 'context' ? '${c['contextModule'] ?? ''} ${c['contextRecordRef'] ?? ''}'.trim() : null),
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -416,6 +430,7 @@ class _CallsTabState extends _LoaderState<_CallsTab, List<Map<String, dynamic>>>
       floatingActionButton: Column(mainAxisSize: MainAxisSize.min, children: [
         FloatingActionButton.small(
           heroTag: 'newVideoCall',
+          tooltip: 'New video call',
           backgroundColor: AppColors.bgCard,
           onPressed: () => _newCall(true),
           child: Icon(Icons.videocam_outlined, color: AppColors.accent),
@@ -423,6 +438,7 @@ class _CallsTabState extends _LoaderState<_CallsTab, List<Map<String, dynamic>>>
         const SizedBox(height: 10),
         FloatingActionButton(
           heroTag: 'newCall',
+          tooltip: 'New voice call',
           backgroundColor: AppColors.accent,
           onPressed: () => _newCall(false),
           child: const Icon(Icons.add_call, color: Colors.white),
@@ -715,7 +731,6 @@ class _SendPingSheetState extends State<_SendPingSheet> {
             ChoiceChip(
               label: Text(e.value),
               selected: _type == e.key,
-              selectedColor: AppColors.accent.withValues(alpha: 0.2),
               onSelected: (_) => setState(() => _type = e.key),
             ),
         ]),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'api_service.dart';
 import 'comm_api.dart';
 
 /// One other person in the call.
@@ -9,13 +10,20 @@ class CallPeer {
   final int userId;
   String name;
   /// ringing | connecting | connected | failed
-  String state;
+  String get state => _state;
+  String _state;
+  DateTime since = DateTime.now(); // how long it has been so
+  set state(String s) {
+    if (s != _state) since = DateTime.now();
+    _state = s;
+  }
+
   bool cam = false;
   bool mic = true;
   bool sharing = false;
   RTCVideoRenderer? renderer;
   bool hasVideo = false;
-  CallPeer(this.userId, this.name, this.state);
+  CallPeer(this.userId, this.name, this._state);
 
   bool get showVideo => hasVideo && (cam || sharing) && state == 'connected';
 }
@@ -23,6 +31,8 @@ class CallPeer {
 class _Conn {
   final RTCPeerConnection pc;
   bool restarted = false;
+  DateTime? offeredAt; // the offer waiting for its answer went out then
+  int resent = 0;
   bool tracksSet = false;
   Timer? failTimer;
   MediaStream? remote;
@@ -46,8 +56,17 @@ class MeshCall extends ChangeNotifier {
   final int myId;
   final Map<int, String> _names;
 
-  MeshCall({required this.callId, required this.isVideo, required this.myId, Map<int, String>? names})
+  /// This phone started the call: it gives up when nobody answers.
+  final bool outgoing;
+
+  MeshCall({required this.callId, required this.isVideo, required this.myId, Map<int, String>? names, this.outgoing = false})
       : _names = {...?names};
+
+  /// A little longer than the server lets the other side ring (45 s).
+  static const noAnswerAfter = Duration(seconds: 50);
+  static const giveUpAfter = Duration(seconds: 45);
+  bool _answered = false;
+  final _rebuilt = <int>{}; // people whose connection was made anew once
 
   static const _stun = [
     {'urls': 'stun:stun.l.google.com:19302'},
@@ -75,6 +94,7 @@ class MeshCall extends ChangeNotifier {
 
   Timer? _sigTimer;
   Timer? _detailTimer;
+  Timer? _ringTimer;
   bool _busy = false;
   bool _disposed = false;
   bool _rendererReady = false;
@@ -106,6 +126,7 @@ class MeshCall extends ChangeNotifier {
     if (_disposed) return;
     _sigTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) => _pollSignals());
     _detailTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) => _pollDetail());
+    if (outgoing) _ringTimer = Timer(noAnswerAfter, () { if (!_answered) hangUp('No answer'); });
   }
 
   Future<void> _startMedia() async {
@@ -134,9 +155,7 @@ class MeshCall extends ChangeNotifier {
     camOn = hasLocalVideo;
     localRenderer.srcObject = _local;
     speakerOn = isVideo;
-    try {
-      await Helper.setSpeakerphoneOn(speakerOn);
-    } catch (_) {}
+    await _route();
     _notify();
 
     final turn = await CommApi.turnServers();
@@ -144,13 +163,40 @@ class MeshCall extends ChangeNotifier {
     _ice = [..._stun, ...turn];
   }
 
-  /// Hang up: leave (the server ends the call when nobody is left).
-  Future<void> hangUp() async {
+  /// Hang up: leave (the server ends the call when nobody is left). Tried
+  /// again on a bad connection: otherwise the others keep waiting in the call.
+  Future<void> hangUp([String reason = 'Call ended']) async {
     if (endedReason != null) return;
-    _end('Call ended');
+    _end(reason);
+    for (var i = 0; i < 4; i++) {
+      try {
+        return await CommApi.leaveCall(callId);
+      } on ApiException catch (e) {
+        if (!e.unreachable) return;
+      } catch (_) {
+        return;
+      }
+      await Future<void>.delayed(Duration(seconds: 2 + i * 2));
+    }
+  }
+
+  /// Sound to the loudspeaker (video) or the earpiece. A headset goes first.
+  Future<void> _route() async {
     try {
-      await CommApi.leaveCall(callId);
+      speakerOn ? await Helper.setSpeakerphoneOnButPreferBluetooth() : await Helper.setSpeakerphoneOn(false);
     } catch (_) {}
+  }
+
+  /// Offers and answers must arrive, or both sides wait for each other.
+  Future<void> _signal(int uid, String type, Map<String, dynamic> payload) async {
+    for (var i = 0; ; i++) {
+      try {
+        return await CommApi.sendSignal(callId, uid, type, payload);
+      } on ApiException catch (e) {
+        if (!e.unreachable || i >= 3 || endedReason != null) rethrow;
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
   }
 
   void _end(String reason) {
@@ -163,6 +209,7 @@ class MeshCall extends ChangeNotifier {
   void _teardown() {
     _sigTimer?.cancel();
     _detailTimer?.cancel();
+    _ringTimer?.cancel();
     for (final c in _conns.values) {
       c.failTimer?.cancel();
       c.pc.close();
@@ -330,7 +377,10 @@ class MeshCall extends ChangeNotifier {
         c.failTimer?.cancel();
         c.failTimer = null;
         p.state = 'connected';
-        connectedAt ??= DateTime.now();
+        if (connectedAt == null) {
+          connectedAt = DateTime.now();
+          unawaited(_route()); // Android chooses the way of the sound anew when it starts
+        }
         stage = 'Connected';
         CommApi.sendSignal(callId, uid, 'media', _media).catch_();
         _notify();
@@ -344,6 +394,13 @@ class MeshCall extends ChangeNotifier {
         c.failTimer ??= Timer(const Duration(seconds: 15), () {
           c.failTimer = null;
           if (endedReason == null && c.pc.connectionState != RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+            // once more from the start: they drop the old connection, the next poll offers a new one
+            if (myId < uid && c.pc.signalingState == RTCSignalingState.RTCSignalingStateStable && _rebuilt.add(uid)) {
+              stage = 'Reconnecting…';
+              _rebuild(uid).catch_();
+              _notify();
+              return;
+            }
             p.state = 'failed';
             stage = hasTurn ? 'Couldn\'t connect — check both networks.' : 'Couldn\'t connect — a TURN relay is needed.';
             _notify();
@@ -356,6 +413,21 @@ class MeshCall extends ChangeNotifier {
     _peer(uid, 'connecting').state = 'connecting';
     _notify();
     return c;
+  }
+
+  Future<void> _rebuild(int uid) async {
+    await _signal(uid, 'rejoin', const {});
+    await _forget(uid);
+  }
+
+  /// Closes the connection to someone who stays in the call.
+  Future<void> _forget(int uid) async {
+    final c = _conns.remove(uid);
+    c?.failTimer?.cancel();
+    peers[uid]?.renderer?.srcObject = null;
+    peers[uid]?.hasVideo = false;
+    await c?.pc.close();
+    await c?.remote?.dispose();
   }
 
   Future<void> _waitIce(_Conn c) async {
@@ -371,9 +443,23 @@ class MeshCall extends ChangeNotifier {
     await _waitIce(c);
     if (endedReason != null) return;
     final d = await c.pc.getLocalDescription();
-    await CommApi.sendSignal(callId, uid, 'offer', {'sdp': d?.toMap()});
-    stage = 'Calling…';
+    await _signal(uid, 'offer', {'sdp': d?.toMap()});
+    c.offeredAt = DateTime.now();
+    c.resent = 0;
+    if (connectedAt == null) stage = 'Connecting…';
     _notify();
+  }
+
+  /// The server hands out each signal once: one lost on the way is gone. The
+  /// same offer again is harmless when the first did arrive.
+  Future<void> _offerAgain(int uid, _Conn c) async {
+    final at = c.offeredAt;
+    if (at == null || c.resent >= 6 || DateTime.now().difference(at).inSeconds < 8) return;
+    if (c.pc.signalingState != RTCSignalingState.RTCSignalingStateHaveLocalOffer) return;
+    c.offeredAt = DateTime.now();
+    c.resent++;
+    final d = await c.pc.getLocalDescription();
+    if (d != null && endedReason == null) await _signal(uid, 'offer', {'sdp': d.toMap()});
   }
 
   // ── Signals ─────────────────────────────────────────────────────────────
@@ -387,12 +473,8 @@ class MeshCall extends ChangeNotifier {
         _end('Call ended');
         return;
       case 'rejoin':
-        final c = _conns.remove(uid);
-        c?.failTimer?.cancel();
-        await c?.pc.close();
-        _peer(uid, 'connecting')
-          ..state = 'connecting'
-          ..hasVideo = false;
+        await _forget(uid);
+        _peer(uid, 'connecting').state = 'connecting';
         _notify();
         return;
       case 'left':
@@ -431,7 +513,7 @@ class MeshCall extends ChangeNotifier {
         await _waitIce(c);
         if (endedReason != null) return;
         final d = await c.pc.getLocalDescription();
-        await CommApi.sendSignal(callId, uid, 'answer', {'sdp': d?.toMap()});
+        await _signal(uid, 'answer', {'sdp': d?.toMap()});
         stage = 'Connecting…';
         _notify();
         return;
@@ -489,15 +571,26 @@ class MeshCall extends ChangeNotifier {
       if (p['userName'] != null) _names[uid] = '${p['userName']}';
       final state = '${p['state']}';
       if (state == 'in_call') {
+        _answered = true;
         // They answered: never keep showing "Ringing…" for them
         final peer = _peer(uid, 'connecting');
         if (peer.state == 'ringing') peer.state = 'connecting';
-        if (_conns.containsKey(uid) || _connecting.contains(uid)) continue;
+        // their phone went off, or nothing gets through: say so instead of waiting for ever
+        if (peer.state == 'connecting' && DateTime.now().difference(peer.since) > giveUpAfter) {
+          peer.state = 'failed';
+          if (connectedAt == null) stage = 'Couldn\'t connect. Check the internet on both sides and call again.';
+        }
+        if (_connecting.contains(uid)) continue;
+        if (_conns[uid] case final c?) {
+          _offerAgain(uid, c).catch_();
+          continue;
+        }
         if (myId < uid) {
           _connecting.add(uid);
           try {
             await _createConn(uid, offerer: true);
-            _offerTo(uid).catch_();
+            // not sent: forget it, the next poll tries again
+            _offerTo(uid).catchError((_) => _forget(uid));
           } catch (e) {
             _conns.remove(uid); // retry on the next poll
             stage = 'Could not connect: $e';

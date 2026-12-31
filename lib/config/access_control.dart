@@ -6,7 +6,7 @@
 //  │                        and project permissions allow (like the web). │
 //  │             false   →  everyone sees every module.                   │
 //  │                                                                      │
-//  │  allowEdit = false  →  every visible module is VIEW-ONLY (for now).  │
+//  │  allowEdit = false  →  only `editableOnMobile` can be edited.        │
 //  │             true    →  modules with EDIT permission become editable. │
 //  └──────────────────────────────────────────────────────────────────────┘
 //
@@ -27,7 +27,7 @@
 //
 //  `overrides` always wins — use it to force one module, e.g.
 //        'indent': AccessLevel.edit,
-//        'payroll': AccessLevel.hidden,
+//        'payment': AccessLevel.hidden,
 // ─────────────────────────────────────────────────────────────────────────────
 
 import 'package:flutter/foundation.dart';
@@ -42,28 +42,15 @@ class AccessControl {
   /// Role/permission based visibility. On: users only see what they're allowed.
   static const bool useRbac = true;
 
-  /// Editing on mobile. Off: everything the user can see is view-only.
-  /// Turn on once the add/edit forms exist in the app.
+  /// Editing everywhere on mobile. Off: only [editableOnMobile] can be edited.
+  /// Turn on once the add/edit forms of every module exist in the app.
   static const bool allowEdit = false;
 
   /// Modules where data can be entered on mobile. They keep the user's real
-  /// EDIT permission (from the project) even while [allowEdit] is off.
-  /// For now entry on mobile = DPR + tasks (see [misActionsOnMobile]) only.
-  /// To open another module, add its key here once its form is built,
-  /// e.g. 'job_achievement' (daily qty entry screen already exists).
-  static const Set<String> editableOnMobile = {'daily_progress_report'};
-
-  /// MIS tasks: create Self / Team Tasks, start / finish them and their team
-  /// parts, act on follow-ups handed to you. This is the user's own work, so it
-  /// stays on even while [allowEdit] is off; "Assign to", edit and delete of other
-  /// people's tasks still follow the self_task_all permission on the server.
-  /// The server still checks every permission. Set false to make it view-only.
-  static const bool misActionsOnMobile = true;
-
-  /// Tasks, follow-ups, sprints and call reminders (the web's MIS menu) have an
-  /// app of their own. false leaves them out here: menu, Home, notifications,
-  /// background checks and offline copy, and the code is left out of the build.
-  static const bool tasksOnMobile = false;
+  /// EDIT permission (from the project) even while [allowEdit] is off; the
+  /// server checks it again on every save. To open another module, build its
+  /// form (screens/entry) and add its key here.
+  static const Set<String> editableOnMobile = {'indent', 'dlr', 'daily_progress_report', 'job_achievement'};
 
   /// Level for every module when [useRbac] is off.
   static const AccessLevel defaultLevel = AccessLevel.view;
@@ -110,7 +97,7 @@ class AccessControl {
   /// Short label for the profile screen.
   static String get modeLabel => [
         useRbac ? 'Role based' : 'All modules',
-        allowEdit ? 'edit as permitted' : 'view only',
+        allowEdit ? 'edit as permitted' : 'entry in ${editableOnMobile.length} modules',
       ].join(', ');
 
   /// The web frontend's rule for one module (used when the switch is on).

@@ -54,23 +54,6 @@ const _pages = <String, String>{
   '/finance-management/report/gst': 'gst_reconciliation',
   '/finance-management/report/pnl': 'profit_loss',
   '/finance-management/report/vendor-liability': 'vendor_liability',
-  '/hr-management/admin/attendance': 'hr_attendance',
-  '/hr-management/admin/leave': 'leave',
-  '/hr-management/admin/payroll': 'payroll',
-  '/hr-management/admin/statutory-compliance': 'statutory_compliance',
-  '/hr-management/circular': 'circular',
-  '/hr-management/employee': 'employee_management',
-  '/hr-management/employee/appointment-letter': 'appointment_letter',
-  '/hr-management/employee/fnf': 'employee_fnf',
-  '/hr-management/employee/offer-letter': 'offer_letter',
-  '/hr-management/employee/onboarding': 'onboarding',
-  '/hr-management/employee/recruitment': 'recruitment',
-  '/hr-management/it-office-asset': 'it_office_asset',
-  '/hr-management/notice': 'notice',
-  '/hr-management/org-structure': 'org_structure',
-  '/hr-management/reports/fy-kra': 'fy_kra',
-  '/hr-management/reports/performance-appraisal': 'performance_appraisal',
-  '/hr-management/travel-expense': 'travel_expense',
   '/logistics/bill-register': 'logistics_bill_register',
   '/logistics/delivery-challan': 'delivery_challan',
   '/logistics/transit-request': 'transit_request',
@@ -126,16 +109,10 @@ const _pages = <String, String>{
   '/settings/project-code': 'project_code',
   '/settings/role-designation': 'roles_and_user_assignment',
   '/settings/user-id-password': 'user_id_password',
-  '/task-management/boards': 'mis_boards',
-  '/task-management/connect-todo': 'connect_todo',
-  '/task-management/dashboard': 'mis_task_dashboard',
-  '/task-management/schedule-compliance': 'schedule_compliance',
-  '/task-management/task-tracker': 'task_tracker',
-  '/task-management/todo': 'to_do_list',
   '/finance-management/report/accounting/health-check': 'accounting_health',
 };
 
-/// The module behind a web address such as "/hr-management/admin/leave?tab=approvals".
+/// The module behind a web address such as "/asset-management/loans?tab=lent".
 /// The longest page the address starts with wins.
 ErpModule? moduleForLink(String? link) {
   if (link == null || link.isEmpty) return null;

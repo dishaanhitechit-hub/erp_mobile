@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../config/access_control.dart';
+import '../../config/api.dart';
 import '../../services/api_service.dart';
 import '../../services/offline_store.dart';
 import '../../services/offline_sync.dart';
@@ -10,7 +11,6 @@ import '../../widgets/edox.dart';
 import '../../widgets/pp_widgets.dart';
 import '../common/module_router.dart';
 import '../project/project_picker.dart';
-import '../mis/my_work_card.dart';
 import 'appearance_screen.dart';
 import 'live_modules_screen.dart';
 import 'photo_view_screen.dart';
@@ -55,13 +55,12 @@ class ProfileScreen extends StatelessWidget {
                 ),
               ]),
             ),
-            if (AccessControl.tasksOnMobile) const MyWorkCard(),
             const _LiveCard(),
             _card([
               _tile(Icons.apartment_outlined, 'Current project',
                   p == null ? 'Not selected' : '${p['projectCode']}, ${p['projectName'] ?? ''}',
                   onTap: () => showProjectPicker(context)),
-              _tile(Icons.verified_user_outlined, 'Your access', '${Roles.label(api.userRole)}, ${editable == 0 ? 'view only on mobile' : '$editable modules can be edited'}'),
+              _tile(Icons.verified_user_outlined, 'Your access', '${Roles.label(api.userRole)}, ${editable == 0 ? 'view only on mobile' : 'you can enter data in $editable module${editable == 1 ? '' : 's'}'}'),
               ValueListenableBuilder(
                 valueListenable: ThemeController.instance,
                 builder: (context, theme, _) => _tile(
@@ -73,7 +72,7 @@ class ProfileScreen extends StatelessWidget {
             ]),
             const _OfflineCard(),
             _card([
-              _tile(Icons.info_outline, 'App version', '1.0.3'),
+              _tile(Icons.info_outline, 'App version', ApiConfig.appVersion),
               _tile(Icons.logout_outlined, 'Log out', null, danger: true, onTap: () async {
                 final unsent = Outbox.instance.items.length;
                 final ok = await showDialog<bool>(
@@ -109,7 +108,7 @@ class ProfileScreen extends StatelessWidget {
             if (!AccessControl.allowEdit)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-                child: Text('Editing is turned off on mobile for now. Records are view-only.',
+                child: Text('Indent, DLR, Daily Progress and Job Achievement can be entered here. Everything else is view only on the phone.',
                     textAlign: TextAlign.center, style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
               ),
           ],

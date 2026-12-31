@@ -1,6 +1,7 @@
 # Edox Mobile
 
-Flutter mobile app for PRAX Construction ERP — view-only mode for all modules.
+Flutter mobile app for PRAX Construction ERP. Indent, DLR, Daily Progress and Job
+Achievement are entered here; every other module is view only.
 
 ## Setup
 
@@ -17,28 +18,29 @@ Flutter mobile app for PRAX Construction ERP — view-only mode for all modules.
    flutter run
    ```
 
-## Modules (view only)
+## Modules
 
 The app follows the web ERP's menu, endpoints and permissions. A user sees a module
 only with `<key>.VIEW`, `.EDIT` or `.APPROVER` in the chosen project, plus the pages
-everyone opens for themselves (attendance, leave, KRA, circulars, notices).
+everyone opens for themselves (reback and delete requests).
 
 | Where | What |
 |-------|------|
 | `lib/config/module_registry.dart` | every module: endpoint, fields shown, tabs, filters |
 | `lib/config/access_control.dart` | who sees what; editing switches |
 | `lib/screens/common/` | the shared list, record, report and tab screens |
-| `lib/screens/native/` | hand-built screens (HR, approvals, assets, inventory, traceability) |
+| `lib/screens/entry/` | entry forms, and Edit / Submit / Approve on a record |
+| `lib/screens/native/` | hand-built screens (approvals, assets, inventory, traceability) |
 
-Not in the app on purpose: Event Themes, Historical Posting.
+Not in the app on purpose: Event Themes, Historical Posting, HRMS and MIS (tasks,
+follow-ups, sprints and call reminders have an app of their own).
+
+To open another module for entry: build its form in `screens/entry`, add it to
+`entryBases` and `openEntryForm`, and its key to `AccessControl.editableOnMobile`.
 
 A module without an endpoint, tabs or screen in `module_registry.dart` shows as
-"Coming soon": today Extra Work, Vendor Liability, IT & Office Asset, Travel &
-Expense and Rental & Utilization, which have no data behind them in the ERP yet.
+"Coming soon": today Extra Work, Vendor Liability and Rental & Utilization, which have no data behind them in the ERP yet.
 My Approvals shows only to people who approve something in at least one project.
-
-Tasks, follow-ups, sprints and call reminders have an app of their own and are left
-out here: `AccessControl.tasksOnMobile` brings them back.
 
 ## Lists
 
@@ -75,7 +77,15 @@ changes, change it there too. Reports share `report_params.dart` for this.
 `notification_links.dart` decides what a notification opens, for the phone's
 tray and the Alerts tab alike. Web addresses are matched to modules in
 `config/web_paths.dart`. Without `android/app/google-services.json` there is no
-push: the app then checks by itself, every 15 minutes when it is closed.
+push: the app then checks by itself, every 15 minutes when it is closed. Android 15
+and newer cut the network of a minimised app, so there a call rings only through push.
+
+## Calls
+
+Calls go phone to phone. On mobile data they usually need a relay: `TURN_HOST` and
+`TURN_SECRET` on the backend (`.env.turn.example`). `OngoingCallService` keeps the
+microphone on while the phone is locked; the Play Console asks to declare its
+foreground service types (microphone, camera) at the next upload.
 
 ## Testing against a local backend
 

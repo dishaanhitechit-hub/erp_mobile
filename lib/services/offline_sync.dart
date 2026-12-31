@@ -2,13 +2,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../config/access_control.dart';
 import '../config/module_registry.dart';
 import 'api_service.dart';
 import '../widgets/paged_rows.dart';
 import 'calm.dart';
 import 'comm_api.dart';
-import 'mis_api.dart';
 import 'offline_store.dart';
 import 'record_utils.dart';
 import 'report_params.dart';
@@ -167,7 +165,7 @@ class OfflineSync extends ChangeNotifier {
 
   /// What the hand-built screens ask for when they open.
   static List<Future<dynamic> Function()> _screens(ErpModule m) {
-    final api = ApiService.instance, mis = MisApi.instance;
+    final api = ApiService.instance;
     final code = api.projectCode ?? '';
     final now = DateTime.now();
     final month = DateFormat('yyyy-MM').format(now), today = DateFormat('yyyy-MM-dd').format(now);
@@ -175,21 +173,6 @@ class OfflineSync extends ChangeNotifier {
     Future<dynamic> Function() site(String path, [Map<String, String>? params]) => () => api.get(path, params: params);
     const size = PagedRows.pageSize;
     return switch (m.key) {
-      'to_do_list' when AccessControl.tasksOnMobile => [
-          () => mis.myTasksPage(status: 'To Do,In Progress,On Hold', scope: 'my_all', page: 1, limit: size),
-          () => mis.taskStats(),
-        ],
-      'task_tracker' when AccessControl.tasksOnMobile => [
-          () => mis.followupsPage('mine', page: 1, limit: size),
-          () => mis.followupsPage('supervised', boardStatus: 'Review', page: 1, limit: size),
-          () => mis.followupsPage('involved', page: 1, limit: size),
-        ],
-      'mis_boards' when AccessControl.tasksOnMobile => [
-          () async {
-            final sprints = await mis.openSprints('all'); // the board covers every project
-            if (sprints.isNotEmpty) await mis.sprintTree('all', (sprints.first['id'] as num).toInt());
-          },
-        ],
       'issue_tracker' => [own('/issue-tracker/items', {'status': 'open'})],
       'daily_progress_report' => [
           () => api.getPage('/project-mgmt/dpr/list', page: 1, limit: size),
@@ -211,18 +194,6 @@ class OfflineSync extends ChangeNotifier {
       'accounting_health' => [own('/finance/accounting/posting-audit')],
       'roles_and_user_assignment' => [own('/setting/project-list')],
       'traceability_workbench' => [own('/traceability/workbench/search', {'q': ''})],
-      'hr_dashboard' => [own('/hr/dashboard', {'view': 'self'})],
-      'hr_attendance' => [
-          own('/hr/attendance/me', {'month': month}),
-          if (m.hasPermission) own('/hr/attendance/day', {'date': today}),
-          if (m.hasPermission) own('/hr/attendance/register', {'month': month}),
-        ],
-      'leave' => [
-          own('/hr/leave/me'),
-          if (m.hasPermission) own('/hr/leave/requests', {'scope': 'all'}),
-          if (m.hasPermission) own('/hr/leave/balances', {'year': '${now.year}'}),
-        ],
-      'org_structure' => [own('/hr/org-structure')],
       _ => const [],
     };
   }

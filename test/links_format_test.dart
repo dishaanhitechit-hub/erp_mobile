@@ -20,14 +20,10 @@ void main() {
   });
 
   test('every web address the ERP puts in a notification finds its module', () {
-    expect(moduleForLink('/hr-management/admin/leave?tab=approvals')!.key, 'leave');
-    expect(moduleForLink('/hr-management/admin/attendance?tab=compoff')!.key, 'hr_attendance');
-    expect(moduleForLink('/hr-management/reports/fy-kra')!.key, 'fy_kra');
-    expect(moduleForLink('/hr-management/employee/recruitment')!.key, 'recruitment');
-    expect(moduleForLink('/hr-management/circular')!.key, 'circular');
-    expect(moduleForLink('/hr-management/notice')!.key, 'notice');
     expect(moduleForLink('/asset-management/dashboard')!.key, 'am_dashboard');
     expect(moduleForLink('/asset-management/loans')!.key, 'am_asset_loans');
+    expect(moduleForLink('/hr-management/admin/leave?tab=approvals'), isNull); // HRMS is not in this app
+    expect(moduleForLink('/task-management/todo'), isNull);
     expect(moduleForLink('/nowhere'), isNull);
     expect(moduleForLink(null), isNull);
   });
@@ -82,7 +78,7 @@ void main() {
 
   test('live and coming-soon counts add up to the whole menu', () {
     expect(LiveModules.live + LiveModules.soon.length, LiveModules.all.length);
-    expect(LiveModules.soon.length, 5);
+    expect(LiveModules.soon.length, 3);
     expect(LiveModules.mine, lessThanOrEqualTo(LiveModules.live));
   });
 

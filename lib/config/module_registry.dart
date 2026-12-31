@@ -5,10 +5,10 @@
 //  To add a module: add an ErpModule to the right group. To change whether it
 //  is view/edit/hidden, edit config/access_control.dart (not here).
 //
-//  Not on mobile on purpose: Event Themes, Historical Posting (system tools).
+//  Not on mobile on purpose: Event Themes, Historical Posting (system tools),
+//  and the whole HRMS and MIS (tasks) menus.
 //  A module with no endpoint, tabs or screen shows as "Coming soon": Extra
-//  Work, Vendor Liability, IT & Office Asset, Travel & Expense and Rental &
-//  Utilization. The ERP itself has nothing behind them yet (the web pages are
+//  Work, Vendor Liability and Rental & Utilization. The ERP itself has nothing behind them yet (the web pages are
 //  empty or show sample rows).
 // ─────────────────────────────────────────────────────────────────────────────
 import 'package:flutter/material.dart';
@@ -91,7 +91,7 @@ class ErpModule {
   /// More kinds of account to choose from (General Ledger).
   final List<AccountPicker> morePickers;
 
-  /// Shown to everyone signed in (own work, e.g. My To-Do) — no permission needed.
+  /// Shown to everyone signed in (own requests) — no permission needed.
   final bool alwaysVisible;
 
   /// Tabs of a [ModuleKind.tabs] module. A tab follows the module's permission.
@@ -757,128 +757,6 @@ const _finance = ModuleSection(
 
 const _acc = '/finance/accounting';
 
-const _hr = ModuleSection(
-  key: 'hr', title: 'HRMS', shortTitle: 'HRMS', icon: Icons.groups_outlined,
-  groups: [
-    ModuleGroup('Overview', [
-      ErpModule(key: 'hr_dashboard', title: 'HR Dashboard', icon: Icons.space_dashboard_outlined, kind: ModuleKind.native,
-          projectScoped: false, alwaysVisible: true),
-      ErpModule(key: 'org_structure', title: 'Org Structure', icon: Icons.lan_outlined, kind: ModuleKind.native, projectScoped: false),
-    ]),
-    ModuleGroup('Employee Management', [
-      ErpModule(key: 'recruitment', title: 'Recruitment', icon: Icons.person_search_outlined, projectScoped: false, kind: ModuleKind.tabs, views: [
-          ErpModule(key: 'rec_candidates', permissionKey: 'recruitment', title: 'Candidates',
-          endpoint: '/hr/recruitment/candidates', projectScoped: false, titleKey: 'name', subtitleKey: 'job_title',
-          dateKey: 'applied_date', statusKey: 'stage', metaKeys: ['application_no', 'source']),
-          ErpModule(key: 'rec_jobs', permissionKey: 'recruitment', title: 'Vacancies', endpoint: '/hr/recruitment/jobs',
-          projectScoped: false, titleKey: 'title', subtitleKey: 'department', dateKey: 'deadline',
-          statusKey: 'status', metaKeys: ['location']),
-          ErpModule(key: 'rec_interviews', permissionKey: 'recruitment', title: 'Interviews',
-          endpoint: '/hr/recruitment/interviews', projectScoped: false, titleKey: 'candidate_name',
-          subtitleKey: 'job_title', dateKey: 'scheduled_date', statusKey: 'status',
-          metaKeys: ['round_name', 'interviewer']),
-        ]),
-      ErpModule(key: 'offer_letter', title: 'Offer Letter', icon: Icons.mark_email_read_outlined, endpoint: '/hr/letters',
-          detail: '/hr/letters', projectScoped: false, params: {'type': 'offer'}, titleKey: 'name',
-          subtitleKey: 'position', dateKey: 'letter_date', statusKey: 'status', metaKeys: ['ref_no']),
-      ErpModule(key: 'appointment_letter', title: 'Appointment Letter', icon: Icons.assignment_turned_in_outlined,
-          endpoint: '/hr/letters', detail: '/hr/letters', projectScoped: false, params: {'type': 'appointment'},
-          titleKey: 'name', subtitleKey: 'position', dateKey: 'letter_date', statusKey: 'status',
-          metaKeys: ['ref_no']),
-      ErpModule(key: 'onboarding', title: 'Onboarding', icon: Icons.how_to_reg_outlined, endpoint: '/hr/onboarding',
-          detail: '/hr/onboarding', projectScoped: false, titleKey: 'full_name', subtitleKey: 'designation',
-          dateKey: 'date_of_joining', statusKey: 'onboarding_status', metaKeys: ['emp_code', 'department']),
-      ErpModule(key: 'employee_management', title: 'Employee Master', icon: Icons.badge_outlined, endpoint: '/hr/employee',
-          detail: '/hr/employee', projectScoped: false, titleKey: 'full_name', subtitleKey: 'designation',
-          dateKey: 'date_of_joining', statusKey: 'employee_status', metaKeys: ['emp_code', 'department']),
-      ErpModule(key: 'employee_fnf', title: 'Employee F&F', icon: Icons.logout_outlined, endpoint: '/hr/exit',
-          detail: '/hr/exit', projectScoped: false, titleKey: 'full_name', subtitleKey: 'designation',
-          amountKey: 'net_payable', dateKey: 'last_working_day', statusKey: 'status',
-          metaKeys: ['exit_no', 'exit_type']),
-    ]),
-    ModuleGroup('Administration', [
-      ErpModule(key: 'hr_attendance', title: 'Attendance', icon: Icons.fact_check_outlined, kind: ModuleKind.native,
-          projectScoped: false, alwaysVisible: true),
-      ErpModule(key: 'leave', title: 'Leave', icon: Icons.beach_access_outlined, kind: ModuleKind.native,
-          projectScoped: false, alwaysVisible: true),
-      ErpModule(key: 'payroll', title: 'Payroll', icon: Icons.currency_rupee_outlined, endpoint: '/hr/payroll',
-          detail: '/hr/payroll/payslip', projectScoped: false, titleKey: 'name', subtitleKey: 'designation',
-          amountKey: 'net_pay', statusKey: 'status', metaKeys: ['emp_code', 'dept']),
-      ErpModule(key: 'statutory_compliance', title: 'Statutory', icon: Icons.policy_outlined, endpoint: '/hr/statutory',
-          projectScoped: false, kind: ModuleKind.filtered, filter: ReportFilter.year, dateParam: 'year'),
-    ]),
-    ModuleGroup('Reports & Notices', [
-      ErpModule(key: 'performance_appraisal', title: 'Performance', icon: Icons.star_outline, projectScoped: false, kind: ModuleKind.tabs, views: [
-          ErpModule(key: 'perf_score', permissionKey: 'performance_appraisal', title: 'Scores',
-          endpoint: '/hr/performance/score', projectScoped: false, params: {'period': 'month'},
-          kind: ModuleKind.report),
-          ErpModule(key: 'perf_reviews', permissionKey: 'performance_appraisal', title: 'Appraisals',
-          endpoint: '/hr/performance/reviews', detail: '/hr/performance/reviews', projectScoped: false,
-          statusKey: 'status'),
-          ErpModule(key: 'perf_discipline', permissionKey: 'performance_appraisal', title: 'Discipline',
-          endpoint: '/hr/performance/discipline', projectScoped: false, statusKey: 'status'),
-        ]),
-      ErpModule(key: 'it_office_asset', title: 'IT & Office Asset', icon: Icons.computer_outlined),
-      ErpModule(key: 'travel_expense', title: 'Travel & Expense', icon: Icons.flight_takeoff_outlined),
-      ErpModule(key: 'fy_kra', title: 'Financial KRA', icon: Icons.flag_outlined, projectScoped: false, alwaysVisible: true, kind: ModuleKind.tabs, views: [
-          ErpModule(key: 'fy_kra_mine', permissionKey: 'fy_kra', title: 'My KRA', endpoint: '/hr/kra/sheets',
-          detail: '/hr/kra/sheets', projectScoped: false, params: {'scope': 'mine'}, titleKey: 'full_name',
-          subtitleKey: 'department', statusKey: 'status', metaKeys: ['emp_code', 'rating']),
-          ErpModule(key: 'fy_kra_team', permissionKey: 'fy_kra', title: 'My Team', endpoint: '/hr/kra/sheets',
-          detail: '/hr/kra/sheets', projectScoped: false, params: {'scope': 'team'}, titleKey: 'full_name',
-          subtitleKey: 'department', statusKey: 'status', metaKeys: ['emp_code', 'rating']),
-          ErpModule(key: 'fy_kra_all', permissionKey: 'fy_kra', title: 'All Employees', endpoint: '/hr/kra/sheets',
-          detail: '/hr/kra/sheets', projectScoped: false, params: {'scope': 'all'}, titleKey: 'full_name',
-          subtitleKey: 'department', statusKey: 'status', metaKeys: ['emp_code', 'rating'], needsPermission: true),
-        ]),
-      ErpModule(key: 'circular', title: 'Circular', icon: Icons.campaign_outlined, projectScoped: false, alwaysVisible: true, kind: ModuleKind.tabs, views: [
-          ErpModule(key: 'circular_mine', permissionKey: 'circular', title: 'For Me', endpoint: '/hr/notices/mine',
-          detail: '/hr/notices', projectScoped: false, params: {'kind': 'Circular'}, titleKey: 'title',
-          subtitleKey: 'ref_no', dateKey: 'published_at'),
-          ErpModule(key: 'circular_all', permissionKey: 'circular', title: 'All', endpoint: '/hr/notices',
-          detail: '/hr/notices', projectScoped: false, params: {'kind': 'Circular'}, titleKey: 'title',
-          subtitleKey: 'ref_no', dateKey: 'published_at', statusKey: 'status', needsPermission: true),
-        ]),
-      ErpModule(key: 'notice', title: 'Notice', icon: Icons.notifications_active_outlined, projectScoped: false, alwaysVisible: true, kind: ModuleKind.tabs, views: [
-          ErpModule(key: 'notice_mine', permissionKey: 'notice', title: 'For Me', endpoint: '/hr/notices/mine',
-          detail: '/hr/notices', projectScoped: false, params: {'kind': 'Notice'}, titleKey: 'title',
-          subtitleKey: 'ref_no', dateKey: 'published_at'),
-          ErpModule(key: 'notice_all', permissionKey: 'notice', title: 'All', endpoint: '/hr/notices', detail: '/hr/notices',
-          projectScoped: false, params: {'kind': 'Notice'}, titleKey: 'title', subtitleKey: 'ref_no',
-          dateKey: 'published_at', statusKey: 'status', needsPermission: true),
-        ]),
-    ]),
-  ],
-);
-
-const _mis = ModuleSection(
-  key: 'mis', title: 'MIS', shortTitle: 'MIS', icon: Icons.checklist_outlined,
-  groups: [
-    ModuleGroup('My Work', [
-      ErpModule(key: 'to_do_list', title: 'My To-Do', icon: Icons.checklist_outlined, kind: ModuleKind.native,
-          projectScoped: false, alwaysVisible: true),
-      ErpModule(key: 'task_tracker', title: 'Follow-ups', icon: Icons.swap_horiz_outlined, kind: ModuleKind.native,
-          projectScoped: false, alwaysVisible: true),
-      ErpModule(key: 'mis_boards', title: 'Sprint Board', icon: Icons.view_kanban_outlined, kind: ModuleKind.native,
-          projectScoped: false, alwaysVisible: true),
-      ErpModule(key: 'connect_todo', title: 'Connect To-Do', icon: Icons.call_outlined, endpoint: '/connect-todo/items',
-          projectScoped: false, alwaysVisible: true, params: {'status': 'all'}, titleKey: 'contactName',
-          subtitleKey: 'description', dateKey: 'remindAt', statusKey: 'status',
-          metaKeys: ['contactPhone', 'linkedName']),
-      ErpModule(key: 'my_performance', title: 'My Score', icon: Icons.insights_outlined, kind: ModuleKind.native,
-          projectScoped: false, alwaysVisible: true),
-    ]),
-    ModuleGroup('Reports', [
-      ErpModule(key: 'mis_task_dashboard', title: 'Task Dashboard', icon: Icons.space_dashboard_outlined,
-          endpoint: '/mis/tasks/dashboard', projectScoped: false, kind: ModuleKind.filtered,
-          filter: ReportFilter.month, dateParam: 'month', projectParam: 'projectCode'),
-      ErpModule(key: 'schedule_compliance', title: 'Schedule Compliance', icon: Icons.schedule_outlined,
-          endpoint: '/mis/compliance', projectScoped: false, kind: ModuleKind.filtered, filter: ReportFilter.month,
-          dateParam: 'date', projectParam: 'projectCode', params: {'period': 'month'}),
-    ]),
-  ],
-);
-
 const _support = ModuleSection(
   key: 'support', title: 'Issues & Requests', shortTitle: 'Support', icon: Icons.bug_report_outlined,
   groups: [
@@ -897,9 +775,7 @@ const _support = ModuleSection(
 
 /// Order matches the web sidebar.
 const List<ModuleSection> allSections = [
-  _approvals, _settings, _master, _resources, _project, _asset, _logistics, _finance, _hr,
-  if (AccessControl.tasksOnMobile) _mis,
-  _support,
+  _approvals, _settings, _master, _resources, _project, _asset, _logistics, _finance, _support,
 ];
 
 final Map<String, String> _sectionOf = {
@@ -924,7 +800,7 @@ ErpModule? moduleByKey(String key) {
 }
 
 /// Heading for a module's record page: a tab ("All", "Members") goes by the
-/// name of its module ("Circular", "Gang Tracker").
+/// name of its module ("Gang Tracker").
 String moduleTitle(ErpModule m) {
   for (final s in allSections) {
     for (final p in s.modules) {

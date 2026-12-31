@@ -15,6 +15,8 @@ import '../../widgets/paged_rows.dart';
 import '../../widgets/pp_widgets.dart';
 import '../../widgets/edox.dart';
 import '../common/print_view_screen.dart';
+import '../../widgets/action_kit.dart';
+import 'dpr_edit_screen.dart';
 import 'site_camera_screen.dart';
 
 const _base = '/project-mgmt/dpr';
@@ -320,7 +322,7 @@ class _DprDayScreenState extends State<DprDayScreen> {
     setState(() => _busy = true);
     try {
       await call();
-      if (mounted) _snack(context, '$label — done');
+      if (mounted) _snack(context, label);
       await _load();
     } on ApiException catch (e) {
       if (mounted) _snack(context, e.message);
@@ -351,8 +353,23 @@ class _DprDayScreenState extends State<DprDayScreen> {
         context: context,
         isScrollControlled: true,
         backgroundColor: AppColors.bgCard,
-        builder: (_) => _PhotoSheet(photo: p),
+        builder: (c) => _PhotoSheet(
+          photo: p,
+          // only one's own, and only until the report is submitted
+          onDelete: _canEdit && _editable && p['uploadedById'] == ApiService.instance.userId
+              ? () async {
+                  if (!await confirmAction(c, title: 'Delete this photo?', message: 'It is removed for everyone and cannot be brought back.', yes: 'Delete', danger: true)) return;
+                  if (c.mounted) Navigator.pop(c);
+                  if (mounted) await _act('Photo deleted', () => ApiService.instance.delete('$_base/photos/${p['id']}'));
+                }
+              : null,
+        ),
       );
+
+  Future<void> _edit() async {
+    final saved = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => DprEditScreen(report: _report!)));
+    if (saved == true) _load();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -484,9 +501,15 @@ class _DprDayScreenState extends State<DprDayScreen> {
               ? null
               : () => _act(r == null ? 'Report written' : 'Report rewritten',
                   () => ApiService.instance.post('$_base/generate', body: {'projectCode': _project, 'date': widget.day}),
-                  confirm: r?['edited'] == true ? 'Write the report again with AI? Edits made on the web will be replaced.' : null),
+                  confirm: r?['edited'] == true ? 'Write the report again with AI? What the team wrote will be replaced.' : null),
           icon: const Icon(Icons.auto_awesome_outlined, size: 18),
           label: Text(r == null ? 'Write report with AI' : 'Rewrite with AI'),
+        ),
+      if (_canEdit && r != null && ['Draft', 'Reback'].contains(r['workflowStatus']))
+        OutlinedButton.icon(
+          onPressed: _busy || _savedAt != null ? null : _edit,
+          icon: const Icon(Icons.edit_outlined, size: 18),
+          label: const Text('Edit report'),
         ),
       if (_canEdit && r != null && ['Draft', 'Reback'].contains(r['workflowStatus']))
         FilledButton.icon(
@@ -565,7 +588,7 @@ class _DprDayScreenState extends State<DprDayScreen> {
           ),
         if ((r['remarks'] ?? '').toString().isNotEmpty) ...[head("Engineer's remarks"), Text('${r['remarks']}', style: txt)],
         const SizedBox(height: 6),
-        Text('Drafted by AI from photos and site records${r['edited'] == true ? ', edited by the team' : ''}. Edit details on the web.',
+        Text('Drafted by AI from photos and site records${r['edited'] == true ? ', edited by the team' : ''}.',
             style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
         if (buttons.isNotEmpty) ...[const SizedBox(height: 10), Wrap(spacing: 8, runSpacing: 8, children: buttons)],
         const SizedBox(height: 8),
@@ -606,7 +629,8 @@ class _PhotoThumb extends StatelessWidget {
 
 class _PhotoSheet extends StatelessWidget {
   final Map<String, dynamic> photo;
-  const _PhotoSheet({required this.photo});
+  final VoidCallback? onDelete;
+  const _PhotoSheet({required this.photo, this.onDelete});
 
   @override
   Widget build(BuildContext context) {
@@ -654,6 +678,16 @@ class _PhotoSheet extends StatelessWidget {
             Text('AI reading — check before relying on counts.', style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
           ] else
             Text(photo['aiStatus'] == 'failed' ? 'AI could not read this photo.' : 'AI is reading this photo…', style: muted),
+          if (onDelete != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: onDelete,
+                style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                icon: const Icon(Icons.delete_outline, size: 19),
+                label: const Text('Delete photo'),
+              ),
+            ),
         ]),
       ),
     );

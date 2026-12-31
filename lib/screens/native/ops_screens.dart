@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/access_control.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
+import '../../services/record_changes.dart';
 import '../../services/record_utils.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/icon_styles.dart';
@@ -12,6 +13,7 @@ import '../common/detail_screen.dart';
 import '../common/list_screen.dart';
 import '../common/module_router.dart';
 import '../common/remote_view.dart';
+import '../entry/record_actions.dart' show entryBases;
 
 // ── Approvals ────────────────────────────────────────────────────────────────
 
@@ -62,10 +64,12 @@ class ApprovalsScreen extends StatelessWidget {
   const ApprovalsScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => const Scaffold(
-        appBar: PPAppBar(title: 'My Approvals', subtitle: 'All my projects'),
-        body: RemoteView(path: '/workflow/my-dashboard', what: 'approvals', builder: _build),
+  Widget build(BuildContext context) => Scaffold(
+        appBar: const PPAppBar(title: 'My Approvals', subtitle: 'All my projects'),
+        body: RemoteView(path: '/workflow/my-dashboard', what: 'approvals', reloadOn: _decided, builder: _build),
       );
+
+  static final _decided = Listenable.merge([for (final m in entryBases.keys) RecordChanges.of(m)]);
 
   static List<Widget> _build(BuildContext context, dynamic raw) {
     final d = asMap(raw), t = asMap(d['totals']), mo = asMap(t['month']);

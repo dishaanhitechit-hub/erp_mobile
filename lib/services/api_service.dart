@@ -11,7 +11,6 @@ import 'comm_notifier.dart';
 import 'offline_sync.dart';
 import 'json_worker.dart';
 import 'offline_store.dart';
-import 'task_actions.dart';
 
 /// Flow (same as the web app):
 ///   login → pick project → POST /project/enter/{code} → project-scoped token
@@ -148,7 +147,6 @@ class ApiService extends ChangeNotifier {
     // stop notifications first — unregistering the push token needs the login token
     await CommNotifier.instance.stop();
     await CommNotifier.clearSeen();
-    RunningTask.instance.clear();
     _loginToken = null;
     _projectToken = null;
     _user = null;
@@ -309,7 +307,7 @@ class ApiService extends ChangeNotifier {
   /// Live-only endpoints (call signalling, counters) are never saved.
   static bool _cacheable(String path) =>
       !path.contains('/calls') && !path.contains('/messages/new') && !path.endsWith('/search') && !path.contains('unread-count') &&
-      !path.contains('/turn-credentials');
+      !path.contains('/turn-credentials') && !path.endsWith('/typing');
 
   /// Run [fetch]; save the answer. If the server can't be reached, return the saved copy.
   Future<dynamic> _cached(String key, Future<dynamic> Function(void Function(Uint8List raw) onRaw) fetch,
@@ -349,12 +347,12 @@ class ApiService extends ChangeNotifier {
   Future<dynamic> put(String path, {Object? body}) =>
       _send('PUT', path, body: body, token: _projectToken ?? _loginToken);
 
-  /// multipart/form-data POST (photo uploads). [files] are (field name, file path).
+  /// multipart/form-data POST or PUT (photos, forms with a file). [files] are (field name, file path).
   /// Throws [ApiException] with code 0 / 408 when the server can't be reached.
   Future<dynamic> uploadFiles(String path,
       {Map<String, String> fields = const {}, List<(String, String)> files = const [],
-      Map<String, String> names = const {}, void Function(double)? onProgress, Duration timeout = const Duration(minutes: 2)}) async {
-    final req = _Upload(Uri.parse('${ApiConfig.baseUrl}$path'), onProgress);
+      Map<String, String> names = const {}, void Function(double)? onProgress, Duration timeout = const Duration(minutes: 2), String method = 'POST'}) async {
+    final req = _Upload(method, Uri.parse('${ApiConfig.baseUrl}$path'), onProgress);
     final token = _projectToken ?? _loginToken;
     if (token != null) req.headers['Authorization'] = 'Bearer $token';
     req.fields.addAll(fields);
@@ -378,11 +376,16 @@ class ApiService extends ChangeNotifier {
     } catch (_) {
       decoded = null;
     }
-    final msg = decoded is Map ? (decoded['message'] ?? decoded['msg'])?.toString() : null;
+    final msg = _reason(decoded, res.statusCode);
     if (res.statusCode == 401 || res.statusCode == 422) throw ApiException('Session expired. Please log in again.', 401);
     if (res.statusCode >= 400) throw ApiException(msg ?? 'Upload failed (${res.statusCode})', res.statusCode);
     return decoded is Map && decoded.containsKey('data') ? decoded['data'] : decoded;
   }
+
+  /// What the server says about a refused request. The chat answers with
+  /// "error" only; on a crash that holds program text, which helps nobody.
+  static String? _reason(dynamic d, int status) =>
+      d is! Map ? null : (d['message'] ?? d['msg'] ?? (status < 500 && d['error'] is String ? d['error'] : null))?.toString();
 
   /// Generic PATCH / DELETE (JSON), used by group management.
   Future<dynamic> patch(String path, {Object? body}) =>
@@ -420,7 +423,7 @@ class ApiService extends ChangeNotifier {
     }
     NetworkStatus.instance.markOnline();
     final decoded = await _decode(res);
-    final msg = decoded is Map ? (decoded['message'] ?? decoded['msg'])?.toString() : null;
+    final msg = _reason(decoded, res.statusCode);
     if (res.statusCode == 401 || res.statusCode == 422) {
       throw ApiException('Session expired. Please log in again.', 401);
     }
@@ -437,7 +440,7 @@ class ApiService extends ChangeNotifier {
 /// A form with files that tells how much of it has gone out.
 class _Upload extends http.MultipartRequest {
   final void Function(double)? onProgress;
-  _Upload(Uri url, this.onProgress) : super('POST', url);
+  _Upload(super.method, super.url, this.onProgress);
 
   @override
   http.ByteStream finalize() {

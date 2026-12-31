@@ -72,19 +72,33 @@ class CommApi {
 
   /// Returns true when there was no internet and the message was queued
   /// (it is sent automatically once back online).
-  static Future<bool> sendMessage(int convId, String text) async {
+  static Future<bool> sendMessage(int convId, String text, {int? replyTo}) async {
     final r = await _api.post('$_c/conversations/$convId/messages',
-        body: {'content': text, 'type': 'text'}, queueOffline: true, label: 'Message', tag: 'chat:$convId');
+        body: {'content': text, 'type': 'text', if (replyTo != null) 'replyToId': replyTo}, queueOffline: true, label: 'Message', tag: 'chat:$convId');
     return r is Map && r['queued'] == true;
   }
 
   /// Gives back the address the file now has.
-  static Future<String?> sendFile(int convId, String path, String name, String caption, void Function(double) onProgress) async {
+  static Future<String?> sendFile(int convId, String path, String name, String caption, void Function(double) onProgress, {int? replyTo}) async {
     final r = await _api.uploadFiles('$_c/conversations/$convId/media',
-          fields: {if (caption.isNotEmpty) 'caption': caption}, files: [('file', path)], names: {path: name},
+          fields: {if (caption.isNotEmpty) 'caption': caption, if (replyTo != null) 'replyToId': '$replyTo'}, files: [('file', path)], names: {path: name},
           timeout: const Duration(minutes: 8), onProgress: onProgress);
     return r is Map ? r['fileUrl'] as String? : null;
   }
+
+  /// Sends a message, or its file, on to other people. How many got it.
+  static Future<int> forward(int messageId, List<int> userIds) async {
+    final r = await _api.post('$_c/messages/$messageId/forward', body: {'userIds': userIds});
+    final sent = r is Map ? r['sent'] : null;
+    return sent is num ? sent.toInt() : sent is List ? sent.length : userIds.length;
+  }
+
+  static Future<void> setTyping(int convId) => _api.post('$_c/conversations/$convId/typing');
+
+  /// Names of those writing in this chat right now.
+  static Future<List<String>> typing(int convId) async => [for (final t in _list(await _get('/conversations/$convId/typing'))) '${t['userName'] ?? ''}'];
+
+  static Future<void> mute(int convId, bool on) => _api.post('$_c/conversations/$convId/mute', body: {'mute': on});
 
   static Future<Map<String, dynamic>> conversation(int convId) async {
     final r = await _get('/conversations/$convId');
@@ -203,6 +217,7 @@ class CommApi {
   /// "14:05" part of a server time → "2:05 PM". Chat times arrive in the
   /// office's own time and are shown as sent, like the web does.
   static String clock(String s) {
+    if (s.length < 16) return '';
     final h = int.tryParse(s.substring(11, 13)) ?? 0;
     return '${h % 12 == 0 ? 12 : h % 12}:${s.substring(14, 16)} ${h < 12 ? 'AM' : 'PM'}';
   }

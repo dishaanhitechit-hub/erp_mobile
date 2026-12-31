@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
-import '../../config/access_control.dart';
 import '../../config/module_registry.dart';
 import '../../config/web_paths.dart';
 import '../../services/comm_notifier.dart';
 import '../comm/chat_screen.dart';
-import '../mis/my_tasks_screen.dart';
 import '../native/ops_screens.dart' show moduleForDoc;
 import 'detail_screen.dart';
 import 'module_router.dart';
@@ -27,7 +25,6 @@ sealed class NotifTarget {
       final id = n('conversationId')!;
       return PageTarget((_) => ChatScreen(conversationId: id, title: '${data['title'] ?? 'Chat'}'));
     }
-    if (AccessControl.tasksOnMobile && n('taskId') != null) return PageTarget((_) => TaskDetailScreen(id: n('taskId')!));
     if (type == 'ping') {
       final m = moduleForDoc('${data['contextModule'] ?? ''}', '');
       return n('contextRecordId') != null && m != null && m.canView ? _record(m, n('contextRecordId')!, data['contextRecordRef']) : const TabTarget(CommTab.pings);
@@ -37,7 +34,6 @@ sealed class NotifTarget {
     if (type == 'chat_invite') return const TabTarget(CommTab.chats);
     if (type == 'incoming_call') return const TabTarget(CommTab.calls);
     final m = moduleForLink(data['link'] as String?);
-    if (type == 'hr_notice' && n('id') != null && m != null && m.views.isNotEmpty) return _record(m.views.first, n('id')!, null);
     return _module(m);
   }
 

@@ -95,9 +95,7 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
   final plugin = FlutterLocalNotificationsPlugin();
-  await plugin.initialize(
-    settings: const InitializationSettings(android: AndroidInitializationSettings(CommNotifier.icon)),
-  );
+  await CommNotifier.initPlugin(plugin);
   try {
     if (await ApiService.instance.isLoggedIn()) {
       await CommNotifier.runCheck(plugin, ringCalls: message.data['type'] == 'incoming_call');
@@ -105,6 +103,7 @@ Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
       try {
         await CommApi.heartbeat(background: true);
       } catch (_) {}
+      if (message.data['type'] == 'incoming_call') await CallService.watchRinging(plugin);
       return;
     }
   } catch (_) {/* fall through: show what the push carried */}

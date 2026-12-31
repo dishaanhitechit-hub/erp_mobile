@@ -51,6 +51,22 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "ringing" -> { setRinging(call.arguments == true); result.success(null) }
+                    "talking" -> {
+                        val video = call.argument<Boolean>("video") == true
+                        val service = Intent(this, OngoingCallService::class.java)
+                            .putExtra("name", call.argument<String>("name")).putExtra("video", video)
+                        try {
+                            // the app is on screen now, so the plain start is allowed; the service puts itself in front
+                            startService(service)
+                        } catch (e: Exception) { /* the app is not on screen: the call goes on without it */ }
+                        if (video) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        result.success(null)
+                    }
+                    "silent" -> {
+                        stopService(Intent(this, OngoingCallService::class.java))
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }

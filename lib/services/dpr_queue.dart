@@ -129,9 +129,14 @@ class DprQueue extends ChangeNotifier {
           await remove(q);
           sent++;
         } on ApiException catch (e) {
-          if (e.code == 0 || e.code == 408) break; // still offline
-          q.attempts++;
           q.lastError = e.message;
+          // no connection, a new login needed, or the server is down: every photo waits
+          if (e.unreachable || e.code == 401 || e.code == 429) break;
+          q.attempts++;
+          if (e.code >= 500) { // a fault of the server is no reason to lose a photo
+            await _save();
+            continue;
+          }
           // "Already uploaded" or rejected for good (no access, not a photo): drop it.
           if (e.code == 400 || e.code == 403 || e.code == 404 || q.attempts >= 5) {
             await remove(q);

@@ -43,8 +43,6 @@ const printRoutes = <String, String>{
   'journal_voucher': 'journal-voucher',
   'petty_cash_docket': 'petty-cash-docket',
   'petty_cash_budget': 'petty-cash-budget',
-  'offer_letter': 'hr-letter',
-  'appointment_letter': 'hr-letter',
   'employee_fnf': 'fnf',
   'daily_progress_report': 'dpr',
 };
