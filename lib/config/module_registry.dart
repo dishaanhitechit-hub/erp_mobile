@@ -612,7 +612,7 @@ const _finance = ModuleSection(
       ErpModule(key: 'debit_note', title: 'Debit Note', icon: Icons.remove_circle_outline_outlined,
           endpoint: '/finance/debit-note/list', detail: '/finance/debit-note',
           history: '/finance/debit-note/history', titleKey: 'debitNoteNo', subtitleKey: 'vendorName',
-          amountKey: 'totalAmount', dateKey: 'entryDate', statusKey: 'workflowStatus', metaKeys: ['billNumber']),
+          amountKey: 'totalAmount', dateKey: 'entryDate', statusKey: 'workflowStatus', metaKeys: ['purchaseBillNo', 'billNumber']),
       ErpModule(key: 'credit_note', title: 'Credit Note', icon: Icons.add_circle_outline_outlined,
           endpoint: '/finance/credit-note/list', detail: '/finance/credit-note',
           history: '/finance/credit-note/history', titleKey: 'creditNoteNo', subtitleKey: 'vendorName',

@@ -5,6 +5,7 @@ import '../../services/api_service.dart';
 import '../../services/offline_store.dart';
 import '../../services/pins.dart';
 import '../../services/record_changes.dart';
+import '../../services/record_tidy.dart';
 import '../../services/record_utils.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/flow_icons.dart';
@@ -100,7 +101,7 @@ class _DetailScreenState extends State<DetailScreen> {
     if (!identical(_partsOf, _data)) {
       _partsOf = _data;
       _row = RowInfo(_data, m);
-      _view = RecordParts(_data, {m.titleKey, m.subtitleKey, m.dateKey, m.statusKey, 'workflowStatus', 'projectName', ...m.metaKeys}.whereType<String>().toSet());
+      _view = RecordParts(tidyRecord(m.key, _data), {m.titleKey, m.subtitleKey, m.dateKey, m.statusKey, 'workflowStatus', 'projectName', ...m.metaKeys}.whereType<String>().toSet());
       // a lone figure that is already the headline is not a breakup
       if (_view.amounts.length == 1 && _view.amounts.first.key == m.amountKey) _view.amounts.clear();
     }
@@ -521,6 +522,7 @@ class ItemRow extends StatelessWidget {
     final big = share != null && share! >= 0.03; // a smaller share is a speck, not information
     final sub = [
       if (code != null && '$code' != name) '$code',
+      if ('${item['reason'] ?? ''}'.trim() case final why when why.isNotEmpty && why != name) why, // why a note is made
       if (q != null && amt != null) rate == null ? q : '$q × ${RecordUtils.money(rate)}',
     ].join(', ');
     return Material(
