@@ -3,16 +3,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/access_control.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
+import '../../services/offline_store.dart';
 import '../../services/record_changes.dart';
 import '../../services/record_utils.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/icon_styles.dart';
+import '../../widgets/glass_card.dart';
 import '../../widgets/highlight.dart';
+import '../../widgets/paged_rows.dart';
 import '../../widgets/pp_widgets.dart';
 import '../common/detail_screen.dart';
 import '../common/list_screen.dart';
 import '../common/module_router.dart';
 import '../common/remote_view.dart';
+import '../common/session.dart';
 import '../entry/record_actions.dart' show entryBases;
 
 // ── Approvals ────────────────────────────────────────────────────────────────
@@ -162,7 +166,7 @@ class _StockTabState extends State<_StockTab> {
           child: Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 10), child: SearchField(hint: 'Search item or code', onChanged: (v) => setState(() => _q = v.trim().toLowerCase()))),
         ),
         Divider(height: 1, color: AppColors.divider),
-        Expanded(child: SearchScope(words: _q.isEmpty ? const [] : [_q], child: RemoteView(path: '/resource/stock/list', params: widget.params, what: 'stock', builder: _build))),
+        Expanded(child: SearchScope(words: SearchScope.split(_q), child: RemoteView(path: '/resource/stock/list', params: widget.params, what: 'stock', builder: _build))),
       ]);
 
   List<Widget> _build(BuildContext context, dynamic raw) {
@@ -173,7 +177,7 @@ class _StockTabState extends State<_StockTab> {
       total += (g['totalStockAmount'] as num? ?? 0).toDouble();
       final items = [
         for (final i in asRows(g['items']))
-          if (_q.isEmpty || '${i['itemName']} ${i['itemCode']} ${g['ccName']}'.toLowerCase().contains(_q)) i,
+          if (_q.isEmpty || SearchScope.hits('${i['itemName']} ${i['itemCode']} ${g['ccName']}', _q)) i,
       ];
       if (items.isEmpty) continue;
       out.addAll(rowSection(txt(g['ccName'] ?? g['ccCode'], 'Other items'), [
@@ -195,51 +199,109 @@ class _StockTabState extends State<_StockTab> {
   }
 
   void _movements(BuildContext context, Map<String, dynamic> i) => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => Scaffold(
-            appBar: PPAppBar(title: txt(i['itemName'] ?? i['itemCode']), subtitle: 'Stock movements'),
-            body: RemoteView(
-              path: '/resource/stock/item-detail',
-              params: {
-                'project_code': widget.params['project_code']!, 'item_code': '${i['itemCode']}',
-                'is_asset': '${i['isAsset'] == true}', 'entries_limit': '1000', // the server sends 10 unless asked
-              },
-              what: 'movements',
-              builder: (c, raw) {
-                final d = asMap(raw is List && raw.isNotEmpty ? raw.first : raw);
-                List<Widget> part(String title, dynamic v, String no) => rowSection(title, [
-                      for (final e in asRows(v is Map ? (v['data'] ?? v['items'] ?? v['entries']) : v))
-                        InfoRow(txt(e[no] ?? e['docNo'] ?? e['refNo']), sub: joinText([day(e['date'] ?? e['grnDate'] ?? e['ginDate']), e['partyName'], e['location']]),
-                            value: count(e['qty'] ?? e['receivedQty'] ?? e['issuedQty']), onTap: () => showRecordSheet(c, e, txt(e[no] ?? e['docNo']))),
-                    ]);
-                final ledger = asMap(d['ledger']), moves = asRows(ledger['entries']);
-                return [
-                  figureSection([
-                    ('Received', count(i['receivedQty']), null, null),
-                    ('Issued', count(i['issuedQty']), null, null),
-                    ('In stock', '${count(i['stockQty'])} ${txt(i['unit'], '')}', null, null),
-                  ]),
-                  if (moves.isNotEmpty)
-                    // date-wise, each line with the stock left after it
-                    ...rowSection('Movements', [
-                      for (final e in moves)
-                        InfoRow(txt(e['no']), sub: joinText([day(e['date']), e['type'] == 'GRN' ? 'Received' : 'Issued', e['storeLocation'] ?? e['useLocation'], 'Stock left ${count(e['balQty'])}']),
-                            value: e['type'] == 'GRN' ? '+${count(e['qtyIn'])}' : '−${count(e['qtyOut'])}',
-                            onTap: () => showRecordSheet(c, e, txt(e['no']))),
-                    ])
-                  else ...[
-                    ...part('Received (GRN)', d['grnEntries'], 'grnNo'),
-                    ...part('Issued (GIN)', d['ginEntries'], 'ginNo'),
-                  ],
-                  if ((ledger['total'] as num? ?? 0) > moves.length)
-                    SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(16), child: Text('Showing the first ${moves.length} of ${count(ledger['total'])}. Open the web for the rest.', textAlign: TextAlign.center, style: AppText.meta))),
-                ];
-              },
-            ),
-          ),
-        ),
+      context, MaterialPageRoute(builder: (_) => StockMovementsScreen(project: widget.params['project_code']!, item: i)));
+}
+
+/// Receipts and issues of one item, newest first, with the stock left after each. More rows load while
+/// scrolling, as far back as there are any.
+class StockMovementsScreen extends StatefulWidget {
+  final String project;
+  final Map<String, dynamic> item;
+  final Future<PageData> Function(int page, int limit)? fetch;
+  const StockMovementsScreen({super.key, required this.project, required this.item, this.fetch});
+  @override
+  State<StockMovementsScreen> createState() => _StockMovementsScreenState();
+}
+
+class _StockMovementsScreenState extends State<StockMovementsScreen> with PagedRows<StockMovementsScreen> {
+  Map<String, dynamic> _sum = const {};
+  bool _loading = true;
+  int? _total;
+  String? _error;
+  DateTime? _savedAt;
+
+  Map<String, dynamic> get i => widget.item;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    NetworkStatus.instance.backOnline.addListener(_load);
+  }
+
+  @override
+  void dispose() {
+    NetworkStatus.instance.backOnline.removeListener(_load);
+    super.dispose();
+  }
+
+  @override
+  Future<PageData> fetchPage(int page, int limit) => widget.fetch?.call(page, limit) ?? ApiService.instance.getPage('/resource/stock/item-movements',
+      params: {'project_code': widget.project, 'item_code': '${i['itemCode']}', 'is_asset': '${i['isAsset'] == true}'}, projectScoped: false, page: page, limit: limit);
+
+  Future<void> _load() async {
+    try {
+      final p = await reloadRows();
+      if (p == null || !mounted) return;
+      setState(() { _sum = asMap(asMap(p.data)['summary']); _total = p.total; _savedAt = p.savedAt; _error = null; _loading = false; });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.code == 401) return handleSessionExpired(context);
+      setState(() { _error = e.message; _loading = false; });
+    } catch (e) {
+      if (mounted) setState(() { _error = '$e'; _loading = false; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: PPAppBar(title: txt(i['itemName'] ?? i['itemCode']), subtitle: 'Stock movements'),
+        body: _error != null && rows.isEmpty
+            ? LoadFailed(what: 'movements', message: _error, onRetry: _load)
+            : FadeIn(
+                when: !_loading,
+                before: const SkeletonRows(rows: 12),
+                child: () => LoadMore(
+                  onMore: loadMoreRows,
+                  child: RefreshIndicator(
+                    onRefresh: _load,
+                    child: ListView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.only(bottom: 24 + MediaQuery.paddingOf(context).bottom),
+                      itemCount: rows.length + 2,
+                      itemBuilder: (c, n) => n == 0 ? _head() : n == rows.length + 1 ? moreFooter() : _row(c, rows[n - 1]),
+                    ),
+                  ),
+                ),
+              ),
       );
+
+  Widget _head() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_savedAt != null) SavedCopyNote(savedAt: _savedAt!),
+        Material(
+          color: AppColors.bgCard,
+          child: FigureStrip([
+            ('Received', count(_sum['totalReceivedQty']), null, null),
+            ('Issued', count(_sum['totalIssuedQty']), null, null),
+            ('In stock', '${count(_sum['stockQty'])} ${txt(_sum['unit'], '')}'.trim(), (_sum['stockQty'] as num? ?? 0) < 0 ? AppColors.danger : null, null),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        if (rows.isEmpty)
+          const Padding(padding: EdgeInsets.only(top: 40), child: EmptyState(icon: Icons.inventory_2_outlined, title: 'No movements yet'))
+        else
+          Material(color: AppColors.bgCard, child: SectionHeading(_total == null ? 'Movements' : 'Movements (${count(_total)})')),
+      ]);
+
+  Widget _row(BuildContext c, Map<String, dynamic> e) {
+    final received = e['type'] == 'GRN';
+    return InfoRow(
+      txt(e['no']),
+      sub: joinText([day(e['date']), received ? 'Received' : 'Issued', e['storeLocation'] ?? e['useLocation'], 'Stock left ${count(e['balQty'])}']),
+      value: received ? '+${count(e['qtyIn'])}' : '−${count(e['qtyOut'])}',
+      onTap: () => showRecordSheet(c, e, txt(e['no'])),
+    );
+  }
 }
 
 // ── Asset dashboards ─────────────────────────────────────────────────────────

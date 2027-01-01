@@ -311,7 +311,7 @@ class PdfViewScreen extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Built-in PDF fonts are Latin-1 only.
-String _pdfSafe(String s) => s
+String pdfSafe(String s) => s
     .replaceAll('₹', 'Rs. ')
     .replaceAll('—', '-')
     .replaceAll('–', '-')
@@ -322,7 +322,7 @@ String _pdfSafe(String s) => s
 
 Uint8List? _logo;
 
-Future<Uint8List?> _loadLogo() async {
+Future<Uint8List?> loadPdfLogo() async {
   if (_logo != null) return _logo;
   try {
     final r = await http
@@ -334,7 +334,7 @@ Future<Uint8List?> _loadLogo() async {
 }
 
 Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String title) async {
-  final logo = await _loadLogo();
+  final logo = await loadPdfLogo();
   final doc = pw.Document(title: title, author: 'Edox');
   const ink = PdfColor.fromInt(0xFF1F2937);
   const muted = PdfColor.fromInt(0xFF6B7280);
@@ -369,11 +369,11 @@ Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String 
           child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
             pw.SizedBox(
               width: 100,
-              child: pw.Text(_pdfSafe(RecordUtils.humanize(e.key)), style: const pw.TextStyle(fontSize: 8.5, color: muted)),
+              child: pw.Text(pdfSafe(RecordUtils.humanize(e.key)), style: const pw.TextStyle(fontSize: 8.5, color: muted)),
             ),
             pw.Text(': ', style: const pw.TextStyle(fontSize: 8.5, color: muted)),
             pw.Expanded(
-              child: pw.Text(_pdfSafe(RecordUtils.format(e.key, e.value)), style: const pw.TextStyle(fontSize: 9, color: ink)),
+              child: pw.Text(pdfSafe(RecordUtils.format(e.key, e.value)), style: const pw.TextStyle(fontSize: 9, color: ink)),
             ),
           ]),
         ),
@@ -386,13 +386,13 @@ Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String 
         padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         color: head,
         width: double.infinity,
-        child: pw.Text(_pdfSafe(t.toUpperCase()), style: const pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: ink)),
+        child: pw.Text(pdfSafe(t.toUpperCase()), style: const pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: ink)),
       );
 
   pw.Widget table(List rows) {
     final maps = rows.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     if (maps.isEmpty) {
-      return pw.Text(_pdfSafe(rows.join(', ')), style: const pw.TextStyle(fontSize: 9));
+      return pw.Text(pdfSafe(rows.join(', ')), style: const pw.TextStyle(fontSize: 9));
     }
     final cols = <String>[];
     for (final r in maps) {
@@ -402,10 +402,10 @@ Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String 
     }
     final shown = cols.take(8).toList();
     return pw.TableHelper.fromTextArray(
-      headers: ['#', for (final c in shown) _pdfSafe(RecordUtils.humanize(c))],
+      headers: ['#', for (final c in shown) pdfSafe(RecordUtils.humanize(c))],
       data: [
         for (var i = 0; i < maps.length; i++)
-          ['${i + 1}', for (final c in shown) maps[i][c] == null ? '' : _pdfSafe(RecordUtils.format(c, maps[i][c]))],
+          ['${i + 1}', for (final c in shown) maps[i][c] == null ? '' : pdfSafe(RecordUtils.format(c, maps[i][c]))],
       ],
       headerStyle: const pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold, color: ink),
       cellStyle: const pw.TextStyle(fontSize: 7.5, color: ink),
@@ -431,8 +431,8 @@ Future<Uint8List> buildRecordPdf(ErpModule m, Map<String, dynamic> data, String 
           pw.Text('DISHAAN HI-TECH', style: const pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: ink)),
         pw.Spacer(),
         pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
-          pw.Text(_pdfSafe(m.title.toUpperCase()), style: const pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: ink)),
-          pw.Text(_pdfSafe(title), style: const pw.TextStyle(fontSize: 9, color: muted)),
+          pw.Text(pdfSafe(m.title.toUpperCase()), style: const pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: ink)),
+          pw.Text(pdfSafe(title), style: const pw.TextStyle(fontSize: 9, color: muted)),
         ]),
       ]),
       pw.Divider(color: line, thickness: 0.8),

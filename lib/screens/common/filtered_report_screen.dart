@@ -363,7 +363,7 @@ class _ReportBodyState extends State<ReportBody> with AutomaticKeepAliveClientMi
     if (_data == null) return const SkeletonRows(rows: 12);
     if (m.key == 'profit_loss') return ProfitLossView(data: _raw, onRefresh: _load);
     final d = _data!;
-    return SearchScope(words: _q.isEmpty ? const [] : [_q], child: RefreshIndicator(
+    return SearchScope(words: SearchScope.split(_q), child: RefreshIndicator(
       onRefresh: _load,
       child: LoadMore(onMore: _next, child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -488,7 +488,7 @@ class _AccountPickerSheetState extends State<_AccountPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final items = _q.isEmpty ? _all : [for (final x in _all) if ('${x.$1} ${x.$2 ?? ''}'.toLowerCase().contains(_q)) x];
+    final items = _q.isEmpty ? _all : [for (final x in _all) if (SearchScope.hits('${x.$1} ${x.$2 ?? ''}', _q)) x];
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: DraggableScrollableSheet(
@@ -508,7 +508,7 @@ class _AccountPickerSheetState extends State<_AccountPickerSheet> {
                     ? LoadFailed(what: 'the list', message: _error, onRetry: _load)
                     : items.isEmpty
                         ? const EmptyState(icon: Icons.search_off_outlined, title: 'No match')
-                        : SearchScope(words: _q.isEmpty ? const [] : [_q], child: ListView.separated(
+                        : SearchScope(words: SearchScope.split(_q), child: ListView.separated(
                             controller: ctrl,
                             itemCount: items.length,
                             separatorBuilder: (_, __) => const RowLine(),

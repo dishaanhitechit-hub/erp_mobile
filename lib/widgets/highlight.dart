@@ -9,6 +9,12 @@ class SearchScope extends InheritedWidget {
   /// "tmt  Steel" → ["tmt", "steel"]
   static List<String> split(String q) => [for (final w in q.toLowerCase().split(RegExp(r'\s+'))) if (w.isNotEmpty) w];
 
+  /// Every word of the search is in [text], in any order: "cement 53" finds "53 Grade Cement".
+  static bool hits(String text, String q) {
+    final t = text.toLowerCase();
+    return split(q).every(t.contains);
+  }
+
   static List<String> of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<SearchScope>()?.words ?? const [];
 
   @override

@@ -83,7 +83,7 @@ class _ProjectPickerState extends State<_ProjectPicker> {
   }
 
   String _sub(Map<String, dynamic> p, String code) =>
-      [if (_q.isNotEmpty && code.toLowerCase().contains(_q)) code, if (p['clientName'] != null) '${p['clientName']}'].join(', ');
+      [if (SearchScope.split(_q).any(code.toLowerCase().contains)) code, if (p['clientName'] != null) '${p['clientName']}'].join(', ');
 
   Widget _allRow(BuildContext context) => InkWell(
         onTap: () => Navigator.pop(context, const ProjectPick(null)),
@@ -102,7 +102,7 @@ class _ProjectPickerState extends State<_ProjectPicker> {
     final all = widget.withAll && _q.isEmpty; // the first row is then "All projects"
     final list = _all.where((p) {
       if (_q.isEmpty) return true;
-      return '${p['projectCode']} ${p['projectName']} ${p['clientName']}'.toLowerCase().contains(_q);
+      return SearchScope.hits('${p['projectCode']} ${p['projectName']} ${p['clientName']}', _q);
     }).toList();
 
     return SearchScope(words: _q.isEmpty ? const [] : [_q], child: Padding(

@@ -9,6 +9,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/action_kit.dart';
 import '../../widgets/entry_form.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/highlight.dart';
 import '../../widgets/pp_widgets.dart';
 
 double _r2(double v) => (v * 100).round() / 100;
@@ -534,7 +535,7 @@ class _WorkersPageState extends State<WorkersPage> {
   bool _reading = false;
   String? _sheet; // what was read from the labour sheet
 
-  List<DlrLine> get _shown => _q.isEmpty ? widget.workers : [for (final w in widget.workers) if ('${w.name} ${w.code} ${w.category}'.toLowerCase().contains(_q)) w];
+  List<DlrLine> get _shown => _q.isEmpty ? widget.workers : [for (final w in widget.workers) if (SearchScope.hits('${w.name} ${w.code} ${w.category}', _q)) w];
 
   /// Ticks the workers named on a photo or PDF of the labour sheet.
   Future<void> _read() async {

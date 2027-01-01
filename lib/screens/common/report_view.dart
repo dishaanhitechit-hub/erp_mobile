@@ -196,6 +196,8 @@ class ReportData {
 List<Widget> reportSlivers(BuildContext context, ReportData d,
     {required Set<ReportRow> open, required void Function(ReportRow) toggle, String query = ''}) {
   final out = <Widget>[];
+  final words = SearchScope.split(query);
+  bool hit(String haystack, [String? group]) => words.every((w) => haystack.contains(w) || group != null && group.contains(w));
   if (d.figures.isNotEmpty && query.isEmpty) {
     out.add(SliverToBoxAdapter(
       child: Padding(
@@ -216,14 +218,16 @@ List<Widget> reportSlivers(BuildContext context, ReportData d,
     void add(ReportRow r, int depth) {
       rows.add((r, depth));
       // while searching, open the groups that hold a match
-      if (open.contains(r) || query.isNotEmpty && r.children.any((c) => c.haystack.contains(query))) {
+      final name = depth == 0 ? r.title.toLowerCase() : null; // a word may also stand in the group's name
+      final inside = words.isNotEmpty && r.children.any((c) => hit(c.haystack) || name != null && !hit(name) && hit(c.haystack, name));
+      if (open.contains(r) || inside) {
         for (final c in r.children) {
-          if (query.isEmpty || depth == 0 && r.title.toLowerCase().contains(query) || c.haystack.contains(query)) add(c, depth + 1);
+          if (words.isEmpty || hit(c.haystack, name)) add(c, depth + 1);
         }
       }
     }
     for (final r in all) {
-      if (query.isEmpty || r.haystack.contains(query)) add(r, 0);
+      if (words.isEmpty || hit(r.haystack)) add(r, 0);
     }
     if (rows.isEmpty) continue;
     if (title.isNotEmpty) out.add(SliverToBoxAdapter(child: Material(color: AppColors.bgCard, child: SectionHeading(title))));

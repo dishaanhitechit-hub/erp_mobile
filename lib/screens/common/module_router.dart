@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../config/module_registry.dart';
 import '../../services/api_service.dart';
+import '../../services/invoice_track.dart';
 import '../../services/quick_access.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/icon_styles.dart';
@@ -10,6 +11,7 @@ import '../../widgets/pp_widgets.dart';
 import '../project/project_picker.dart';
 import '../dpr/dpr_screens.dart';
 import '../issues/issues_screen.dart';
+import '../native/invoice_track_screens.dart';
 import '../native/ops_screens.dart';
 import '../native/trace_screens.dart';
 import '../planning/planning_screens.dart';
@@ -38,7 +40,7 @@ Widget? moduleScreen(ErpModule m) => !m.available ? null : switch (m.kind) {
       ModuleKind.native => nativeScreen(m.key, m),
       ModuleKind.dpr => DprScreen(module: m),
       ModuleKind.tabs => TabsScreen(module: m),
-      ModuleKind.list => ListScreen(module: m),
+      ModuleKind.list => trackWordsOf(m.key) == null ? ListScreen(module: m) : InvoiceTabsScreen(module: m),
       ModuleKind.report || ModuleKind.filtered => FilteredReportScreen(module: m),
     };
 
