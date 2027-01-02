@@ -76,7 +76,8 @@ void main() {
   });
 
   test('the debit note list shows our bill number and the party\'s', () {
-    final row = RowInfo({...note, 'debitNoteNo': '001'}, moduleByKey('debit_note')!);
+    final row = RowInfo({...note, 'debitNoteNo': 'DB/SIRO/01'}, moduleByKey('debit_note')!);
+    expect(row.title, 'DB/SIRO/01');
     expect(row.meta, '20 Jun 2026, 105, V/105');
   });
 
